@@ -2,6 +2,7 @@
 <!-- 竖屏：封面与控制区作为一整块垂直居中，控制区紧贴封面 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/player_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/colorSurface"

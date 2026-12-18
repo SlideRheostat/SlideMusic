@@ -120,6 +120,10 @@ object Prefs {
         }
 
     /** 歌词字号（sp） */
+    var flymeStatusBarLyrics: Boolean
+        get() = sp.getBoolean("flymeStatusBarLyrics", false)
+        set(v) { sp.edit().putBoolean("flymeStatusBarLyrics", v).apply() }
+
     var lyricSize: Int
         get() = sp.getInt("lyricSize", 15)
         set(v) { sp.edit().putInt("lyricSize", v).apply() }
@@ -153,6 +157,11 @@ object Prefs {
     var themeColorHex: String
         get() = sp.getString("themeColorHex", "") ?: ""
         set(v) { sp.edit().putString("themeColorHex", v).apply() }
+
+    /** 扫码授权触发官方二次安全校验后的冷却截止时间（毫秒时间戳），冷却期内不再请求授权接口 */
+    var qrRiskBlockUntil: Long
+        get() = sp.getLong("qrRiskBlockUntil", 0L)
+        set(v) { sp.edit().putLong("qrRiskBlockUntil", v).apply() }
 
     val loggedIn: Boolean get() = musicU.isNotEmpty()
 

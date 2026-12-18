@@ -24,6 +24,7 @@ import com.litemusic.AudioCache
 import com.litemusic.HistoryStore
 import com.litemusic.ImageLoader
 import com.litemusic.Parser
+import com.litemusic.LyricLine
 import com.litemusic.Prefs
 import com.litemusic.R
 import com.litemusic.Song
@@ -285,6 +286,60 @@ class PlayerService : Service() {
     private var sessionArt: Bitmap? = null
     private val nm by lazy { getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
 
+    private var lyricSongId: Long? = null
+    private var lyricRequest = 0
+    private var flymeLyrics = emptyList<LyricLine>()
+    private var displayedFlymeLine: String? = null
+    private var playbackNotification: Notification? = null
+
+    private val flymeLyricTick = object : Runnable {
+        override fun run() {
+            refreshFlymeLyrics()
+        }
+    }
+
+    internal fun refreshFlymeLyrics() {
+        handler.removeCallbacks(flymeLyricTick)
+        val songId = currentSong?.id
+        val active = FlymeTicker.supported && Prefs.flymeStatusBarLyrics && playing && songId != null
+        if (active && lyricSongId != songId) {
+            lyricSongId = songId
+            flymeLyrics = emptyList()
+            val request = ++lyricRequest
+            Api.lyric(requireNotNull(songId)) { result ->
+                if (instance === this && lyricRequest == request) {
+                    flymeLyrics = result.getOrNull().orEmpty()
+                    refreshFlymeLyrics()
+                }
+            }
+        }
+        val line = if (active) {
+            val index = flymeLyrics.binarySearchBy(position.toLong()) { it.time }
+            flymeLyrics.getOrNull(if (index >= 0) index else -index - 2)
+                ?.text?.lineSequence()?.firstOrNull()?.trim()?.take(5120)
+                ?.takeIf { it.isNotEmpty() }
+        } else null
+        if (line != displayedFlymeLine) {
+            displayedFlymeLine = line
+            publishPlaybackNotification(tickerOnly = line != null)
+        }
+        if (active && flymeLyrics.isNotEmpty()) handler.postDelayed(flymeLyricTick, 100)
+    }
+
+    private fun tickerLineForNotification(): String? =
+        displayedFlymeLine?.takeIf {
+            playing && Prefs.flymeStatusBarLyrics && lyricSongId == currentSong?.id
+        }
+
+    private fun publishPlaybackNotification(tickerOnly: Boolean = false) {
+        val base = playbackNotification ?: return
+        val line = tickerLineForNotification()
+        val notification = if (line == null) base else base.clone().also {
+            FlymeTicker.apply(it, line, tickerOnly)
+        }
+        nm.notify(1, notification)
+    }
+
     private val ticker = object : Runnable {
         override fun run() {
             val p = mp
@@ -304,7 +359,7 @@ class PlayerService : Service() {
         instance = this
         createChannel()
         initMediaSession()
-        startForegroundCompat(buildNotification())
+        startForegroundCompat(buildNotification().also { playbackNotification = it })
         registerNoisy()
         registerMediaButtons()
         pending?.let {
@@ -375,6 +430,7 @@ class PlayerService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(flymeLyricTick)
         scrobbleCurrent(completed = false)
         if (!stoppedByUser) saveSession()
         handler.removeCallbacks(ticker)
@@ -993,6 +1049,7 @@ class PlayerService : Service() {
         for (l in listenerSnapshot()) l.onPlayStateChanged(playing)
         updateSessionState()
         updateNotif()
+        refreshFlymeLyrics()
         // 播放/暂停、切歌都会经过这里，小组件随播放器状态同步
         PlayerWidget.update(this)
     }
@@ -1083,7 +1140,7 @@ class PlayerService : Service() {
     private fun buildNotification(): Notification {
         val song = currentSong
         val builder = compatBaseBuilder()
-            .setContentTitle(song?.name ?: "YesPlayMusic")
+            .setContentTitle(song?.name ?: "SlideMusic")
             .setContentText(song?.let { "${it.artists} - ${it.album}" } ?: getString(R.string.notification_open_tip))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             PlayerCompat21.decorate(this, session21, builder)
@@ -1118,11 +1175,12 @@ class PlayerService : Service() {
     private fun updateNotif(large: Bitmap? = null) {
         if (lastNotifPlaying == playing && large == null) return
         lastNotifPlaying = playing
-        if (large != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            nm.notify(1, PlayerCompat21.buildWithArt(this, session21, large))
-            return
+        playbackNotification = if (large != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            PlayerCompat21.buildWithArt(this, session21, large)
+        } else {
+            buildNotification()
         }
-        nm.notify(1, buildNotification())
+        publishPlaybackNotification()
     }
 
     // ---- PlayerCompat21 桥接（不暴露 API 21+ 类型） ----

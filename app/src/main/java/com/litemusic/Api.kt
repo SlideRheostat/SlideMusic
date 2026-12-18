@@ -46,31 +46,25 @@ object Api {
         }
     }
 
-    /**
-     * 私人FM：eapi 通道用 radio/get（personal_fm 在 eapi 下不存在），一次返回一批歌曲。
-     *
-     * 该接口无分页/游标/limit 参数，返回内容由服务端按本账号近期行为（播放上报、
-     * 不喜欢、红心）决定；因此调用方一次只应消费一批，靠播放行为让服务端滚动推荐池，
-     * 不能在无行为变化时连发多次（服务端只会回同一批）。
-     */
+    /** 对齐 YesPlayMusic-1.x 的 personal_fm，按当前账号获取一批推荐。 */
     fun personalFm(cb: (Result<List<Song>>) -> Unit) {
-        ApiClient.get("radio/get", JSONObject()) { r ->
-            cb(r.map { Parser.songs(it.optJSONArray("data")) })
+        ApiClient.getWeapi("v1/radio/get", JSONObject()) { result ->
+            cb(result.mapCatching { json ->
+                val songs = json.optJSONArray("data")
+                    ?: throw ApiException(-6, "私人 FM 响应缺少歌曲列表")
+                Parser.songs(songs)
+            })
         }
     }
 
-    /**
-     * 私人FM「不喜欢」：把歌曲投进垃圾桶（NCM 的 /fm_trash，内部 radio/trash/add）。
-     * 服务端据此减少同类推荐；只在本地删歌的话，下一批仍会推同样的歌。
-     */
+    /** 对齐 YesPlayMusic-1.x 的 fm_trash，提交当前歌曲和默认播放时长。 */
     fun fmTrash(song: Song) {
         if (!Prefs.loggedIn || song.id <= 0) return
-        val d = JSONObject()
+        val data = JSONObject()
             .put("songId", song.id)
-            .put("albumId", song.albumId)
-            .put("artistId", song.artistId)
-        // 写操作：linuxapi 优先，失败回退 eapi / weapi
-        ApiClient.getPreferLinux("radio/trash/add", d) { }
+            .put("alg", "RT")
+            .put("time", 25)
+        ApiClient.getWeapi("radio/trash/add", data) { }
     }
 
     fun recommendSongs(cb: (Result<List<Song>>) -> Unit) {
@@ -439,6 +433,8 @@ object Api {
                 trackCount = songs.size,
                 subtitle = info.optJSONObject("artist")?.optString("name") ?: "",
                 subscribed = info.optBoolean("sub", false),
+                description = info.optString("description"),
+                dateMs = info.optLong("publishTime"),
             )
             cb(Result.success(album to songs))
         }
@@ -457,6 +453,24 @@ object Api {
     fun artistFollowed(id: Long, cb: (Result<Boolean>) -> Unit) {
         ApiClient.get("v1/artist/$id", JSONObject()) { r ->
             cb(r.map { it.optJSONObject("artist")?.optBoolean("followed", false) ?: false })
+        }
+    }
+
+    /** 艺人基础信息（名称/头像）：多歌手选择弹窗按需拉取头像，失败时由界面回退默认图标 */
+    fun artistInfo(id: Long, cb: (Result<Playlist>) -> Unit) {
+        ApiClient.get("v1/artist/$id", JSONObject()) { r ->
+            cb(r.map { json ->
+                val a = json.optJSONObject("artist") ?: JSONObject()
+                Playlist(
+                    id = id,
+                    name = a.optString("name"),
+                    cover = a.optString("picUrl").takeIf { it.isNotEmpty() }
+                        ?: a.optString("img1v1Url").takeIf { it.isNotEmpty() },
+                    playCount = 0,
+                    trackCount = a.optInt("musicSize"),
+                    albumCount = a.optInt("albumSize"),
+                )
+            })
         }
     }
 
@@ -512,14 +526,15 @@ object Api {
         fetch(0)
     }
 
-    /** 关注的艺人（官方 artist_sublist：/api/artist/sublist，响应在 data 数组） */
+    /** 关注的艺人。新版接口按用户 ID 查询，结果位于 data.artists。 */
     fun followedArtists(limit: Int, offset: Int, cb: (Result<List<Playlist>>) -> Unit) {
         val d = JSONObject()
-        d.put("limit", limit)
-        d.put("offset", offset)
-        d.put("total", true)
+        d.put("id", Prefs.userId.toString())
+        d.put("limit", limit.toString())
+        d.put("offset", offset.toString())
         val parse = { json: JSONObject ->
-            val arr = json.optJSONArray("data") ?: JSONArray()
+            val arr = json.optJSONObject("data")?.optJSONArray("artists")
+                ?: throw ApiException(-6, "关注艺人响应结构异常")
             val out = ArrayList<Playlist>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
@@ -536,15 +551,8 @@ object Api {
             }
             out
         }
-        val finish: (Result<JSONObject>) -> Unit = { r ->
-            r.onSuccess { cb(Result.success(parse(it))) }.onFailure { cb(Result.failure(it)) }
-        }
-        ApiClient.get("artist/sublist", d) { r ->
-            if (r.isSuccess) {
-                finish(r)
-            } else {
-                ApiClient.getWeapi("artist/sublist", JSONObject(d.toString())) { r2 -> finish(r2) }
-            }
+        ApiClient.getAndroid("user/sub/artist/get", d) { result ->
+            cb(result.mapCatching(parse))
         }
     }
 
@@ -908,6 +916,9 @@ object Api {
     const val QR_TYPE_AGREE = 2
     const val QR_TYPE_REJECT = 3
 
+    /** 授权请求的风控重试形态数量：eapi(+noCheckToken)、eapi(+checkToken)、Android 通道、weapi 通道 */
+    private const val QR_AUTH_VARIANT_COUNT = 4
+
     /**
      * 扫码授权的单步请求（eapi `login/qrcode/server/login`，对照官方 9.6.43 `NeteaseMusicApiImpl.k3`）。
      *
@@ -917,7 +928,10 @@ object Api {
      * - [QR_TYPE_AGREE]：用户点「确认登录」，才真正把登录态授权给对方，对方轮询到 803 完成登录；
      * - [QR_TYPE_REJECT]：用户点「取消」，拒绝本次授权。
      *
-     * 必传参数 key / type / userid（缺任一服务器返回 400），checkToken、clientTraceId 为官方附带的字段。
+     * 必传参数 key / type / userid（缺任一服务器返回 400）。官方还给该接口带 `checkToken`
+     * （安全 SDK 运行时下发的动态 token），本地只有一份可能过期的静态 token，授权动作容易被判
+     * 「当前登录存在安全风险」；因此请求形态按 [attemptQrAuth] 的三种组合依次重试。
+     *
      * 返回码：200 成功、800 二维码已过期、301 本机登录态失效、400 参数错误。
      */
     fun qrAuthStep(key: String, traceId: String, type: Int, cb: (Result<JSONObject>) -> Unit) {
@@ -936,13 +950,71 @@ object Api {
     }
 
     private fun doQrAuthStep(key: String, traceId: String, type: Int, cb: (Result<JSONObject>) -> Unit) {
+        attemptQrAuth(key, traceId, type, 0, cb)
+    }
+
+    /**
+     * 授权接口的风控点有两个：`checkToken` 校验、以及请求通道/客户端形态。
+     * 依次换形态重试，命中或被非风控错误打断就返回（最多 4 次）：
+     * 0) weapi 通道 + noCheckToken（实测可通过风控，优先使用）
+     * 1) 当前 eapi 通道 + noCheckToken（web 客户端式跳过校验）
+     * 2) 当前 eapi 通道 + 静态 checkToken（官方参数形态）
+     * 3) 官方 Android 客户端通道 + noCheckToken（官方 App 就是 Android 通道）
+     */
+    private fun attemptQrAuth(
+        key: String,
+        traceId: String,
+        type: Int,
+        variant: Int,
+        cb: (Result<JSONObject>) -> Unit,
+    ) {
+        requestQrAuth(key, traceId, type, variant) { r ->
+            if (r.isSuccess || variant >= QR_AUTH_VARIANT_COUNT - 1 || !isRiskControl(r.exceptionOrNull())) {
+                cb(r)
+            } else {
+                attemptQrAuth(key, traceId, type, variant + 1, cb)
+            }
+        }
+    }
+
+    private fun requestQrAuth(
+        key: String,
+        traceId: String,
+        type: Int,
+        variant: Int,
+        cb: (Result<JSONObject>) -> Unit,
+    ) {
         val d = JSONObject()
         d.put("key", key)
         d.put("type", type)
         d.put("userid", Prefs.userId)
-        d.put("checkToken", ApiClient.CHECK_TOKEN)
         d.put("clientTraceId", traceId)
-        ApiClient.get("login/qrcode/server/login", d) { cb(it) }
+        if (variant == 2) {
+            d.put("checkToken", ApiClient.CHECK_TOKEN)
+        } else {
+            // web 客户端绕开 checkToken 校验的开关
+            d.put("noCheckToken", true)
+        }
+        when (variant) {
+            0 -> ApiClient.getWeapi("login/qrcode/server/login", d) { cb(it) }
+            3 -> ApiClient.getAndroid("login/qrcode/server/login", d) { cb(it) }
+            else -> ApiClient.get("login/qrcode/server/login", d) { cb(it) }
+        }
+    }
+
+    /**
+     * 是否是"换通道可能就过"的风控失败。
+     *
+     * 只包含客户端/签名维度的错误：10001~10004（登录态被判定异常，实测换 weapi 可通过）
+     * 与 -460/-462（签名/IP 风控）。8810/8821 是账号维度的二次安全校验，
+     * 换通道没用，继续重试只会把风控等级越撞越高，因此不参与重试。
+     */
+    private fun isRiskControl(e: Throwable?): Boolean {
+        val api = e as? ApiException ?: return false
+        if (api.code in 10001..10004) return true
+        if (api.code == -460 || api.code == -462) return true
+        val msg = api.message.orEmpty()
+        return msg.contains("安全风险") && api.code != 8810 && api.code != 8821
     }
 
     fun account(cb: (Result<JSONObject>) -> Unit) {
@@ -976,6 +1048,62 @@ object Api {
                 val code = (e as? ApiException)?.code ?: 0
                 cb(code != 301 && code != 302 && code != 305)
             }
+        }
+    }
+
+    /**
+     * 当前账号的登录设备列表。
+     *
+     * 对照网易云音乐 9.6.43：safecenter/vip/device/list（POST，无业务参数），
+     * 响应 data 是再编码一层的 JSON 字符串。先走 Android 客户端 eapi（官方头部），
+     * 遇到风控/通道异常时再用常规 eapi 兜底，避免老版本 Android 头部突然不可用时整页空白。
+     */
+    fun loginDevices(cb: (Result<List<LoginDevice>>) -> Unit) {
+        ApiClient.getAndroid("safecenter/vip/device/list", JSONObject()) { first ->
+            if (first.isSuccess) {
+                cb(first.mapCatching { AccountParsers.parseLoginDevices(it) })
+            } else {
+                ApiClient.get("safecenter/vip/device/list", JSONObject()) { second ->
+                    cb(second.mapCatching { AccountParsers.parseLoginDevices(it) })
+                }
+            }
+        }
+    }
+
+    /**
+     * 下线/删除一条登录设备记录。
+     *
+     * 官方参数是 id（字符串形式）；成功条件是 code==200 且 data.ret==true，
+     * 不能只看 code==200。返回 false 时由页面提示失败并保留原列表项。
+     */
+    fun removeLoginDevice(id: String, cb: (Result<Boolean>) -> Unit) {
+        if (id.isBlank()) {
+            cb(Result.failure(ApiException(-6, "设备记录缺少 id，无法下线")))
+            return
+        }
+        val data = JSONObject().put("id", id)
+        ApiClient.getAndroid("safecenter/vip/device/remove", data) { result ->
+            cb(result.mapCatching { json ->
+                if (!AccountParsers.parseRemoveResult(json)) {
+                    throw ApiException(-6, "下线失败，请稍后重试")
+                }
+                true
+            })
+        }
+    }
+
+    /**
+     * 刷新当前账号的黑胶会员状态。
+     *
+     * 单接口 music-vip-membership/client/vip/info 与官方“我的”页批次中的子请求一致；
+     * 仅用于展示当前等级/到期时间，不在此接口创建订单或发起支付。
+     */
+    fun vipMembership(cb: (Result<VipMembership>) -> Unit) {
+        ApiClient.get("music-vip-membership/client/vip/info", JSONObject()) { result ->
+            cb(result.mapCatching { json ->
+                AccountParsers.parseVipMembership(json)
+                    ?: throw ApiException(-6, "会员状态响应结构异常")
+            })
         }
     }
 

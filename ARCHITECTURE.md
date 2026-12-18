@@ -1,10 +1,10 @@
-# YesPlayMusic Mobile（LiteMusic Android）技术架构说明
+# SlideMusic（LiteMusic Android）技术架构说明
 
-> 本文基于对 `YesPlayMusic-Android` 全量源码（Kotlin 47 个文件、约 1.5 万行 + XML 资源）的静态阅读整理。
-> 目标：说明工程结构、分层、核心模块职责、调用与数据流、关键实现意图、编码约定，并给出静态审查发现的潜在缺陷（只列问题与方案，未改动任何代码）。
+> 本文基于对 `SlideMusic-Android` 全量源码（Kotlin 56 个文件、约 1.6 万行 + XML 资源）的静态阅读整理。
+> 目标：说明工程结构、分层、核心模块职责、调用与数据流、关键实现意图、编码约定。
 >
-> 版本基线：`versionName 3.8.26` / `versionCode 168`（`app/build.gradle.kts`）
-> 阅读时间点：源码目录 `YesPlayMusic-Android/`（与同仓库的 1.x / 3.x / web 版本相互独立）
+> 版本基线：`versionName 3.9.14` / `versionCode 209`（`app/build.gradle.kts`）
+> 阅读时间点：源码目录 `SlideMusic-Android/`（与同仓库的 1.x / 3.x / web 版本相互独立）
 
 ***
 
@@ -20,8 +20,6 @@
 8. [主题与视觉体系](#8-主题与视觉体系)
 9. [关键数据流（时序）](#9-关键数据流时序)
 10. [编码规范与代码约定](#10-编码规范与代码约定)
-11. [潜在缺陷清单（症状 / 复现 / 方案）](#11-潜在缺陷清单症状--复现--方案)
-12. [维护与扩展建议](#12-维护与扩展建议)
 
 ***
 
@@ -45,7 +43,7 @@
 | `minSdk`                            | 19                                                   | Android 4.4                                     |
 | `targetSdk`                         | 34                                                   | Android 14                                      |
 | `compileSdk`                        | 36                                                   | Android 16                                      |
-| `versionCode / versionName`         | 168 / 3.8.26                                         | 每次改动 +0.01 的版本策略                                |
+| `versionCode / versionName`         | 209 / 3.9.14                                         | Android 安装用版本号 / 对用户展示的版本号                                |
 | Java                                | 1.8                                                  | 兼容旧工具链                                          |
 | Kotlin 插件                           | **未显式声明**                                            | 由 AGP 9.x 内置 Kotlin 支持提供                        |
 | `vectorDrawables.useSupportLibrary` | true                                                 | API 19/20 无原生 VectorDrawable，改由 AppCompat 运行时解析 |
@@ -57,14 +55,16 @@
 
 ### 1.3 清单与权限（`AndroidManifest.xml`）
 
-- 权限：`INTERNET`、`FOREGROUND_SERVICE`(+`_MEDIA_PLAYBACK`)、`POST_NOTIFICATIONS`、`WAKE_LOCK`、`REQUEST_INSTALL_PACKAGES`、`WRITE_EXTERNAL_STORAGE`（maxSdk 28，仅用于保存封面图）。
+- 权限：`INTERNET`、`FOREGROUND_SERVICE`(+`_MEDIA_PLAYBACK`)、`POST_NOTIFICATIONS`、`WAKE_LOCK`、`REQUEST_INSTALL_PACKAGES`、`CAMERA`（扫码授权页内嵌取景预览，声明为非必需硬件）、`WRITE_EXTERNAL_STORAGE`（maxSdk 28，仅用于保存封面图）。
 - 组件：
   - `MainActivity`（LAUNCHER，不锁定方向，手机竖屏 / 平板横屏自适应）
   - `PlayerActivity`（`singleTop`，独立 `Theme.LiteMusic.Player`）
-  - `PlaylistActivity` / `LoginActivity` / `ArtistActivity` / `SettingsActivity` / `CachedSongsActivity` / `HistoryActivity` / `AboutActivity`
+  - `PlaylistActivity` / `LoginActivity` / `ScanLoginActivity` / `ArtistActivity` / `SettingsActivity` / `CachedSongsActivity` / `HistoryActivity` / `AboutActivity`
+  - `AccountSettingsActivity` / `LoginDevicesActivity` / `VipRechargeActivity`（账号设置、登录设备、VIP充值）
   - `PlayerService`（`foregroundServiceType="mediaPlayback"`、`stopWithTask="false"`）
   - `PlayerWidgetProvider`（AppWidget，`exported=true`）
   - `MediaButtonReceiver`（`MEDIA_BUTTON`，仅 API 19/20 使用）
+  - `FileProvider`（`${applicationId}.fileprovider`，扫码页把拍照临时文件以 `content://` 交给系统相机）
 - `network_security_config.xml`：显式放行 `music.126.net` / `musictape.net` / `music.163.com` 的明文流量（CDN 播放地址是 http），并放行 `127.0.0.1` / `localhost`（边下边播的本地回环代理）。
 
 ***
@@ -74,7 +74,7 @@
 ### 2.1 单一模块 + 包级分层
 
 ```text
-YesPlayMusic-Android/
+SlideMusic-Android/
 ├── app/build.gradle.kts
 ├── proguard-rules.pro
 └── src/
@@ -83,6 +83,7 @@ YesPlayMusic-Android/
     │   ├── java/com/litemusic/
     │   │   ├── App.kt                  Application：初始化 Prefs/缓存/主题，注册主题注入回调
     │   │   ├── Api.kt                  业务接口门面（按功能分 25+ 方法）
+    │   │   ├── AccountModels.kt        登录设备 / 会员状态模型、响应解析与官方购买页地址
     │   │   ├── ApiClient.kt            传输层：eapi / weapi / linuxapi + Cookie 会话 + 风控恢复
     │   │   ├── Eapi.kt / Weapi.kt      两种协议加密
     │   │   ├── Models.kt               Song / Playlist / LyricLine / PlayRecordItem / Parser
@@ -100,19 +101,25 @@ YesPlayMusic-Android/
     │   │   │   ├── PlayerCompat26.kt   API 26+：通知渠道 / startForegroundService
     │   │   │   ├── PlayerCompat29.kt   API 29+：foregroundServiceType
     │   │   │   ├── MediaButtonReceiver.kt API 19/20 耳机键转发
+    │   │   │   ├── FlymeTicker.kt      魅族状态栏歌词通知字段注入（反射系统标志）
     │   │   │   ├── PlayerWidget.kt     RemoteViews 渲染（取色渐变、圆角封面、图标位图）
     │   │   │   └── PlayerWidgetProvider.kt 小组件广播入口
     │   │   └── ui/                     UI 层
+    │   │       ├── BaseActivity.kt     全屏模式基类（横屏隐藏状态栏）
     │   │       ├── MainActivity.kt     三页签外壳 + 底栏/导航栏指示器动画
     │   │       ├── HomeFragment.kt     首页（每日推荐 / 私人FM / 歌单广场）
     │   │       ├── SearchFragment.kt   搜索（对象 + 范围筛选 + 历史）
     │   │       ├── MineFragment.kt     我的（音乐库：歌单/专辑/艺人/历史/排行）
     │   │       ├── PlayerActivity.kt   播放页（封面/歌词双态、横屏卡片堆叠动画）
+    │   │       ├── PlayerTransition.kt 迷你播放器 ↔ 播放页「一镜到底」转场快照与幽灵动画
     │   │       ├── PlaylistActivity.kt 歌单 / 专辑 / 每日推荐 / 我喜欢的 通用列表页
-    │   │       ├── ArtistActivity.kt   艺人主页（热门/专辑/EP、横屏头像变形）
-    │   │       ├── LoginActivity.kt    扫码 / 短信登录
-│   │       ├── ScanLoginActivity.kt 扫码确认登录（已登录设备扫未登录设备二维码并授权）
-    │   │       ├── SettingsActivity.kt 设置
+    │   │       ├── ArtistActivity.kt   艺人主页（热门/专辑/EP、横屏头像变形、多歌手选择弹窗）
+    │   │       ├── LoginActivity.kt    扫码展示 / 短信登录
+    │   │       ├── ScanLoginActivity.kt 已登录设备扫码确认授权（内嵌相机连续识别）
+    │   │       ├── SettingsActivity.kt 设置（横屏卡片流布局）
+    │   │       ├── AccountSettingsActivity.kt 账号设置（登录设备 / VIP充值 / 退出登录）
+    │   │       ├── LoginDevicesActivity.kt / LoginDeviceAdapter.kt 登录设备列表与下线
+    │   │       ├── VipRechargeActivity.kt VIP充值档位展示、官方购买页跳转与会员状态刷新
     │   │       ├── CachedSongsActivity.kt / HistoryActivity.kt / AboutActivity.kt
     │   │       ├── SongAdapter.kt      通用歌曲行适配器（单击/双击/长按手势）
     │   │       ├── LikedStore.kt       红心 id 内存集合
@@ -120,17 +127,21 @@ YesPlayMusic-Android/
     │   │       ├── ThemeAccent.kt      自定义主题色的运行时着色算法
     │   │       ├── ThemeInjector.kt    全局自动注入（挂窗/层级变化时着色）
     │   │       ├── TabStrip.kt         分类条指示条点亮程度的纯计算
-│   │       ├── TabStripController.kt 分类条交互控制器（指示条/拖拽/折叠后切页，首页与我的共用）
+    │   │       ├── TabStripController.kt 分类条交互控制器（指示条/拖拽/折叠后切页，首页与我的共用）
     │   │       ├── LongPressDelete.kt  长按进度填充删除
     │   │       ├── LoadingBar.kt       自绘 M3 不确定进度条
     │   │       ├── MiniProgressRing.kt 自绘 M3 环形进度
     │   │       ├── NavDragLayout.kt    底栏拖拽切页容器
     │   │       ├── PlayerContentLayout.kt 竖屏播放页「封面+控制区」垂直居中布局
+    │   │       ├── WrapLayout.kt       按内容宽度排列并自动换行的流式布局（横屏设置页）
+    │   │       ├── DailyCoverView.kt   每日推荐封面缓动平移
+    │   │       ├── AspectSurfaceView.kt 按比例居中裁剪的相机预览
+    │   │       ├── DetailHeaderMotion.kt 横屏详情页头随滚动移入顶栏
     │   │       ├── SearchRootLayout.kt 点空白收键盘
     │   │       └── CenteredRippleLayout.kt 涟漪热区固定居中
     │   └── res/
     │       ├── layout/           竖屏 + 通用布局
-    │       ├── layout-land/      横屏专用（activity_main/player/artist、fragment_home/mine、item_song/item_rank）
+    │       ├── layout-land/      横屏专用（activity_main/player/artist/settings、fragment_home/mine、item_song/item_rank）
     │       ├── values/           M3 浅色主题（DayNight 基类）、colors、strings、ids
     │       ├── values-night*/    深色主题与 API 分级覆盖（v21/v23/v27）
     │       ├── drawable/         图标（矢量）与背景（渐变/遮罩/指示器）
@@ -144,7 +155,7 @@ YesPlayMusic-Android/
 1. **按职责分包**：`com.litemusic`（数据/基础设施）、`player`（播放内核）、`ui`（页面与控件）。
 2. **协议细节下沉**：`ApiClient`（传输+会话）、`Eapi`/`Weapi`（加密）、`Api`（业务语义）三层分离，页面只调 `Api`。
 3. **平台版本隔离**：所有 21+/26+/29+ API 只出现在 `PlayerCompat*` 中，业务代码通过 `Build.VERSION.SDK_INT` 分派，保证 API 19 上不加载高版本类型。
-4. **横竖屏双实现**：`layout/` 与 `layout-land/` 各一套，代码里用 `isLandscape`（`resources.configuration.orientation`）分支；不是简单旋转适配，而是两套交互（竖屏底栏 + 堆叠、横屏导航栏 + 分栏）。
+4. **横竖屏双实现**：`layout/` 与 `layout-land/` 各一套，代码里用 `isLandscape`（`resources.configuration.orientation`）分支；不是简单旋转适配，而是两套交互（竖屏底栏 + 堆叠、横屏导航栏 + 分栏；设置页横屏为卡片流）。
 
 ***
 
@@ -160,7 +171,7 @@ YesPlayMusic-Android/
 | `androidx.constraintlayout`            | 2.1.4  | 仅 `item_playlist.xml` 使用（其余布局为 LinearLayout/FrameLayout/自绘 ViewGroup）                                                          |
 | `androidx.recyclerview`                | 1.3.2  | 所有列表                                                                                                                           |
 | `androidx.viewpager2`                  | 1.0.0  | 主页三页签、首页分类页、我的音乐库五分类页                                                                                                          |
-| `com.google.zxing:core`                | 3.5.3  | 生成登录二维码（`QRCodeWriter`），不开相机、不扫码                                                                                               |
+| `com.google.zxing:core`                | 3.5.3  | 生成登录二维码（`QRCodeWriter`）与扫码授权页的二维码识别（相机逐帧解码 / 拍照兜底）                                                                                               |
 | `junit:junit`                          | 4.13.2 | 纯 JVM 单测                                                                                                                       |
 
 依赖版本被刻意压低以兼容 `minSdk 19`（material 1.13+/core 1.15+ 会抬高 minSdk）。
@@ -221,10 +232,10 @@ YesPlayMusic-Android/
 | 主线程                            | 全部 View 操作、`PlayerService` 控制逻辑（`Handler(mainLooper)`） | `position` getter 在暂停时返回缓存值，避免 `MediaPlayer.currentPosition` 阻塞主线程 |
 | `ApiClient.executor`（3 线程）     | 所有 API 请求                                              | 回调 `main.post` 回主线程                                                |
 | `ApiClient.logExecutor`（单线程）   | 听歌打卡（`startplay` 必须先于 `play`）                          | 保证顺序                                                               |
-| `AudioCache.executor`（**单线程**） | 下载/裁剪/清理                                               | 串行化，避免同名文件竞争（也是潜在阻塞点，见 BUG-04）                                     |
+| `AudioCache.executor`（**单线程**） | 下载/裁剪/清理                                               | 串行化，避免同名文件竞争（也是单曲下载的潜在阻塞点）                                     |
 | `ImageLoader.executor`（2 线程）   | 图片下载+解码                                                | 命中内存缓存时零线程开销                                                       |
 | `AudioStreamProxy` 线程          | 1 个 accept 线程 + 每连接 1 个线程（daemon）                      | 只监听 `127.0.0.1`，session 用随机 token                                  |
-| 临时 `Thread`                    | 播放页取色、封面保存、缓存统计                                        | 见 BUG-10                                                           |
+| 临时 `Thread`                    | 播放页取色、封面保存、缓存统计                                        | 低频操作，回调回主线程                                                                 |
 
 加密与风控细节：`ApiClient.doRequestWeapi` 标注 `@Synchronized`（csrf 刷新竞争）；会话恢复有 15s 节流（`allowRecovery`），避免触发服务端 429。
 
@@ -266,15 +277,15 @@ YesPlayMusic-Android/
 | 分组   | 方法                                                                                                                                     |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | 发现   | `personalized(limit)`、`playlistSquare`、`playlistByCat(cat, limit, offset)`、`toplists`                                                  |
-| 私人FM | `personalFm()`（`radio/get`）、`fmTrash(song)`（`radio/trash/add`）                                                                         |
+| 私人FM | `personalFm()` 使用 weapi `v1/radio/get`，`fmTrash(song)` 使用 weapi `radio/trash/add`，参数为 `songId`、`alg=RT`、`time=25`                                                                         |
 | 每日推荐 | `recommendSongs()`（`v3/discovery/recommend/songs`）                                                                                     |
 | 搜索   | `search` / `searchPlaylists` / `searchAlbums` / `searchArtists`（统一走 `cloudsearch/pc`，`type` = 1/1000/10/100）                           |
-| 详情   | `playlistDetail`（tracks 不全时按 trackIds 补全，上限 300）、`songDetail`（按 100 首分批串行）、`albumDetail`、`artistTopSongs`、`artistAlbums`（分页拉全，封顶 2000） |
+| 详情   | `playlistDetail`（tracks 不全时按 trackIds 补全，上限 300）、`songDetail`（按 100 首分批串行）、`albumDetail`、`artistTopSongs`、`artistAlbums`（分页拉全，封顶 2000）、`artistInfo`（多歌手弹窗头像）、`artistFollowed`（关注态） |
 | 播放源  | `songUrl(id)`（`song/enhance/player/url/v1`，`level` 取 `Prefs.level`）                                                                    |
 | 歌词   | `lyric(id)`（主歌词 + `tlyric` 翻译 + `romalrc` 罗马音，`mergeTranslation` 做时间戳对齐）                                                               |
 | 收藏   | `like(id, like, cb)`、`likelist()`、`playlistSubscribe`、`albumSub`、`artistSub`、`likedSongs` 相关入口                                         |
 | 歌单管理 | `userPlaylist`、`myCreatedPlaylists`、`createPlaylist`、`addSongToPlaylist`、`deletePlaylist`、`removeSongFromPlaylist`                     |
-| 账号   | `sendSmsCode`、`registerAnonymous`、`loginCellphone`、`qrKey`、`qrCheck`、`account`、`verifyLogin`、`logout`                                  |
+| 账号   | `sendSmsCode`、`registerAnonymous`、`loginCellphone`、`qrKey`、`qrCheck`、`account`、`verifyLogin`、`logout`；账号设置：`loginDevices`、`removeLoginDevice`、`vipMembership`                                  |
 | 打卡   | `startPlay(songId, sourceId)`、`finishPlay(songId, timeSeconds, sourceId)`                                                              |
 
 **`mergeTranslation` 的设计意图**（`Api.kt:258-318`）：先按时间戳精确匹配；剩余行若数量一致则按序对齐（容忍整体漂移）；数量不一致才做 ±1s 的单调就近配对。同时用正则 `CREDIT_RE` 排除"作词/作曲/编曲…"这类与首句共用 `[00:00.00]` 的制作信息行，避免它们"抢走"首句的译文。
@@ -285,6 +296,7 @@ YesPlayMusic-Android/
 - `Playlist(id, name, cover, playCount, trackCount, subtitle, subscribed, albumCount, localCover, history, creatorId, albumType)`。**一个类型承担四种语义**：歌单、专辑（`subtitle`=歌手）、艺人（`albumCount`/`trackCount`=歌曲数）、本地历史歌单（`history=true`、`localCover`）。
 - `LyricLine(time, text, trans, roma)`、`PlayRecordItem(song, playCount)`。
 - `Parser.song`：兼容 `ar/artists`、`al/album`、`dt/duration`、`privilege.fee` 与顶层 `fee`；`offline` 由 `privilege.st == -200/-101` 判定。
+- `AccountModels.kt`：`LoginDevice` / `VipMembership` 及 `AccountParsers`。设备列表的 `data` 兼容二次编码的 JSON 字符串、数组与 `{list:[...]}`，优先展示 `deviceType` 再回退 `deviceName`；`removeLoginDevice` 严格校验 `data.ret == true`。会员状态优先按 `vip/info` 的 `redplus`（黑胶SVIP）/`associator`（黑胶VIP）/`musicPackage` 三档对象与到期时间判定，无法识别时保留本地 `Prefs.vipType`；`VipPurchaseLinks` 集中维护官方购买页地址。
 - `Parser.songSnapshot`：**专用**于解析 `PlayerService.saveSession` 写出的会话快照（`artists/album/cover` 在顶层、`artistList` 为 `[[id,name]]`），若误用 `song()` 会丢歌手与封面。
 
 ### 5.5 `Prefs`：持久化门面
@@ -296,9 +308,10 @@ YesPlayMusic-Android/
 | `deviceId` / `musicA` / `musicU` / `csrf` / `extraCookies`                                 | 设备标识、匿名会话、登录会话、站点 Cookie 全量               |
 | `ntesNuid` / `ntesNnid` / `nmtid` / `wnmcid`                                               | web 会话必备的稳定访客标识                           |
 | `userId` / `nickname` / `avatar` / `vipType`                                               | 用户资料（可自愈）                                 |
-| `level` / `cacheMB` / `lyricSize` / `auxMode` / `playMode` / `themeMode` / `themeColorHex` | 设置项                                       |
+| `level` / `cacheMB` / `lyricSize` / `auxMode` / `playMode` / `themeMode` / `themeColorHex` / `flymeStatusBarLyrics` | 设置项                                       |
 | `keepScreenOn` / `playerFullscreen`                                                        | 播放页窗口设置                                   |
 | `session`                                                                                  | **播放会话快照**（队列/下标/模式/cached/fm），用于服务被回收后恢复 |
+| `qrRiskBlockUntil`                                                                         | 扫码授权触发二次安全校验后的冷却截止时间（毫秒）                  |
 | `searchHistory`                                                                            | 最近 50 个搜索词（JSON 数组）                       |
 
 要点：
@@ -307,7 +320,7 @@ YesPlayMusic-Android/
 - `level` 会把老值 `higher` 归一化为 `standard`；
 - `auxMode` 兼容旧版 `showTrans/showRoma` 两个布尔开关并迁移；
 - `weapiCookieHeader()` 拼出官方 web 会话必备字段（`__remember_me`、`ntes_kaola_ad`、`_ntes_nuid`、`_ntes_nnid`、`WNMCID`、`WEVNSM`、`osver`、`deviceId`、`os=pc`、`channel`、`appver`、`NMTID`）+ 全量 `extraCookies`；
-- `clearLogin()` 只清登录相关键，**不清 `session`**（见 BUG-12）。
+- `clearLogin()` 只清登录相关键，**不清 `session`**（退出登录后仍可恢复上次播放会话）。
 
 ### 5.6 `AudioCache` + `AudioStreamProxy`：音频缓存与边下边播
 
@@ -434,6 +447,8 @@ next() 发现 orderPos 到头 && fmQueue && !fmWaitingAppend && fmNeedMore != nu
 
 ### 6.8 通知 / 媒体会话 / 兼容层
 
+Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取两个 Ticker 标志时显示开关。开启后，播放服务加载当前歌曲的时间戳歌词，按播放器进度查找原文行，仅在行变化时更新同一条前台通知。歌词更新复用媒体通知并附加 Flyme Ticker 字段，其中 `ticker_icon` 指向动态播放位图。设置项使用随主题着色的歌词矢量图标。暂停、切歌和关闭开关时恢复普通播放通知。
+
 | 能力     | API 19/20                                           | API 21+                                                   | API 26+                                        | API 29+                                                          |
 | ------ | --------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
 | 通知样式   | 基础通知 + 3 个系统图标按钮                                    | `Notification.MediaStyle` + 自定义图标 + 异步封面                  | 通知渠道 `playback`(IMPORTANCE\_LOW) + 渠道化 Builder | `startForeground(id, n, FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)` |
@@ -474,6 +489,7 @@ next() 发现 orderPos 到头 && fmQueue && !fmWaitingAppend && fmNeedMore != nu
 | 我的     | 头部 + 单分类内容（弹窗切换：歌单/专辑/艺人/历史/排行）                            | 账号栏 + 我喜欢的音乐大卡片（含 8 首网格）+ 五分类 pager                        |
 | 播放页    | 封面↔歌词二选一（淡入淡出 + 控制区下滑收缩）                                   | 封面 + 歌词 + 控制三栏同屏（封面卡片堆叠切换）                                 |
 | 歌曲行    | 歌名+歌手+专辑合并                                                 | 独立专辑列（双击专辑列→专辑，双击其余→歌手）                                    |
+| 设置页    | 单列设置项列表                                                    | 账号卡整行置顶，其余设置项各自成卡片按内容宽度排列、满行换行                                  |
 | 迷你播放条  | 整行悬浮                                                       | 按内容收窄、贴右下                                                  |
 
 ### 7.2 `MainActivity`：外壳与指示器
@@ -492,8 +508,9 @@ next() 发现 orderPos 到头 && fmQueue && !fmWaitingAppend && fmNeedMore != nu
 - 横屏：`AppBarLayout` + `CatPagerAdapter`（每分类一个独立 RecyclerView + `CatPageAdapter`，各自 `items/offset/more/loading/loaded`）。
 - **点按切页要先折叠头部**（`collapseThenScroll` → AppBar 完全收起 → `startPageScroll` 用手写缓动驱动内部 RecyclerView 位移，固定 300–640ms），与「我的」音乐库完全同款；动画期间 `transitionActive` 抑制途经页取数。
 - 上述交互自 3.8.29 起统一由 `TabStripController` 承载（首页与「我的」共用），页面只通过 `onBeforeSelect / onPageSelected / onSettled / onSelectCurrent` 四个回调接入自己的取数与刷新策略。
+- 每日推荐卡片使用 `DailyCoverView`，在固定的圆角区域内缓动平移封面。每个方向 38 秒，移动最多半张图，并限制在实际超出的高度内。封面脱离窗口或窗口隐藏时停止动画。
 - 私人FM 卡片：`FmColorCache` + `ValueAnimator(ArgbEvaluator)` 做背景渐变切换；`bindFmCover` 用 `fmCover.tag` 做"同封面只加载一次"。
-- FM 取数策略（`fetchFmSongs` / `ensureFmAhead` / `trimFmWindow` / `onFmQueueEnd`）：`radio/get` 是无参数有状态接口，**每次只能消费一批**，靠 `startplay` 上报让服务端滚动推荐池；客户端只做 5s 最小间隔节流，不做本地去重。
+- FM 取数策略（`fetchFmSongs` / `ensureFmAhead` / `trimFmWindow` / `onFmQueueEnd`）：`v1/radio/get` 是无业务参数的有状态接口，**每次只能消费一批**，靠 `startplay` 上报让服务端滚动推荐池；客户端只做 5s 最小间隔节流，不做本地去重。
 - FM **滑动窗口**（3.8.27 起）：当前歌曲之前保留最近 20 首已听歌曲、之后至少 8 首待播；每首起播后若未来不足 8 首则补一批，随后把更早的已听歌曲从队首裁掉，并调用 `PlayerService.onQueueTrimmed()` 同步服务端下标与播放顺序。队列与会话快照因此保持固定长度。
 
 ### 7.4 `MineFragment`
@@ -501,6 +518,7 @@ next() 发现 orderPos 到头 && fmQueue && !fmWaitingAppend && fmNeedMore != nu
 - 竖屏：行模型 `Row(type, ...)`，`type` = 头部/分区标题/条目/提示/排行筛选/排行行/分割线/新建歌单/历史歌曲；由 `MineAdapter` 渲染。
 - 横屏：`LibraryPagerAdapter`（5 个独立 RecyclerView）+ `LibPageAdapter`（每页一个行列表）；`PlaylistGroupDivider` 在"自建/收藏"交界画竖分割线。
 - 分类条（`library_tabs`）：五个 TextView 等宽，`TabStrip.activation()` 计算点亮程度做颜色渐变；`fakeDrag` 跟手；点击先折叠大卡片再滚动。
+- 关注艺人列表通过 `Api.followedArtists` 调用 Android eapi 的 `user/sub/artist/get`，以当前用户 ID 作为 `id` 参数，保留 `limit` 和 `offset` 分页参数。从 `data.artists` 读取列表，合法空列表显示未关注艺人，结构异常显示加载失败。
 - 数据来源：`Api.userPlaylist`（拆出 `specialType==5` 的"我喜欢的音乐"）、`Api.albumSublist`、`Api.followedArtists`、`Api.playRecord(0/1)`、`HistoryStore.songs()`、`Api.playlistDetail(likedId)`。
 - 行交互：`attachSongRowClicks`（`GestureDetector`）单击整队播放、双击专辑列/歌手；红心 `bindLike` 用"最新状态取反 + 行复用校验"。
 
@@ -525,13 +543,27 @@ next() 发现 orderPos 到头 && fmQueue && !fmWaitingAppend && fmNeedMore != nu
 6. **翻译/注音**：`Prefs.auxMode`（0/1/2）；非日语歌点"译"直接开关中文翻译，日语歌弹三选一（不显示/中文/平假名）。
 7. **其他**：长按封面下载封面（API 29+ 走 MediaStore，低版本走 `WRITE_EXTERNAL_STORAGE`）；加号加入自建歌单（可先新建）；播放列表弹层（`queueWindow(1, 8)`）；模式切换；红心。
 
+**迷你播放器展开与收回**
+
+1. `MiniPlayerController` 记录封面、歌名、歌手、播放按钮和进度环的屏幕坐标，经 Intent 传给 `PlayerActivity`。播放页完成首轮布局后，`PlayerTransition` 用覆盖层绘制共享元素，并按播放页布局更新落点。
+2. 入场期间真实共享元素保留布局空间，绘制由覆盖层接管。首次播放新歌时，歌词请求常在动画途中返回，`syncLyricVisibility()` 会重新同步封面和标题的可见状态。歌词及封面重置现在遵守转场透明度，入场期间也暂停独立的切歌封面动画，避免真实封面和文字提前出现在覆盖层后方。
+3. 入场落位时，在同一窗口的同一帧内移除覆盖层并显示真实共享元素。收回时目标迷你播放器位于下方窗口，覆盖层会短暂保留，让目标窗口完成绘制。
+4. 三个播放按钮保留各自样式。转场快照记录两端图标实际绘制区域的屏幕坐标，动画用同一缓动曲线插值位置和尺寸，落位时与真实图标对齐。退场启动时取消播放键自身的淡入淡出。
+5. 验证场景包括新歌的歌词缓存未命中时立即展开、同一首歌的二次展开、展开后切歌、横竖屏展开，以及返回迷你播放器。
+
 ### 7.7 其他页面
 
+- `PlaylistActivity` 仅横屏普通歌单和专辑使用独立详情布局。列表滚动驱动 `AppBarLayout`，顶部返回键固定，封面、标题和操作组由同一组真实控件随滚动插值移动，资料与简介淡出。收起后的顺序为返回、封面、标题、收藏与播放全部。艺人页复用 `DetailHeaderMotion`，头像、名字、关注爱心和播放按钮随同一滚动进度移入顶栏。艺人关注爱心与歌单收藏共用 `colorOnSurfaceVariant`，通过空心和实心区分关注状态。曲目右侧显示红心，歌名使用常规字重。「我喜欢的音乐」使用通用布局及原有曲目行。
+
 - `PlaylistActivity`：一个页面承载 4 种类型（歌单 `0` / 每日推荐 `1` / 我喜欢的 `2` / 专辑 `3`）；自建且未收藏可长按移除歌曲；"我喜欢的音乐"长按移除即取消收藏，行尾显示时长而非红心；专辑页用"收藏专辑列表"二次校正收藏态（`syncAlbumSubState`），避免要点两次。
-- `ArtistActivity`：竖屏（顶栏 + 分类按钮：热门 12 首 / 所有专辑 / EP 和单曲）；横屏（`AppBarLayout` + 头像 morph：随折叠进度缩到 32dp 并平移到顶栏槽位，信息区前半程淡出、小标题后半程滑入；同时可见）。
+- `ArtistActivity`：竖屏（顶栏 + 分类按钮：热门 12 首 / 所有专辑 / EP 和单曲）；横屏（热门歌曲、专辑和 EP 同页，头像缩至 36dp 并与名字、关注爱心和播放按钮连续移入顶栏）。歌曲含多位歌手时弹出选择弹窗，每行先显示默认人像，再按 `v1/artist/{id}` 异步拉取歌手头像替换，失败保持默认图标。
 - `CachedSongsActivity`：读 `.meta` 列离线歌曲；无 meta 的老缓存按 id 批量补查并回写；播放走 `playCached`（`preferCached=true`）。
-- `SettingsActivity`：账号卡（含退出登录）、外观、主题色、音质、歌词字号、缓存上限、已缓存歌曲、清除缓存、防熄屏、播放页全屏、关于。
+- `SettingsActivity`：账号卡右侧为「账号设置」按钮（已登录时显示，会员副标题按 `Prefs.vipType` 显示黑胶SVIP / 黑胶VIP / 音乐包 / 未开通），外观、主题色、音质、歌词字号、缓存上限、已缓存歌曲、清除缓存、防熄屏、播放页全屏、魅族状态栏歌词、关于。`onResume` 重新绑定账号卡，因此在账号设置页退出登录后返回会自动收起。横屏使用 `layout-land`：账号卡整行置顶，其余设置项包裹为 `MaterialCardView` 放进 `WrapLayout`，卡片按内容宽度排列并自动换行。
+- `AccountSettingsActivity`：账号资料卡 + 登录设备 / VIP充值 / 退出登录三行入口。退出登录先弹确认框，请求 `Api.logout`（无论网络是否成功都会清本地登录态），随后结束本页回到设置页。
+- `LoginDevicesActivity` + `LoginDeviceAdapter`：进入即加载 `safecenter/vip/device/list`，展示加载中 / 空列表 / 失败可重试 / 列表四种状态；行内「下线」经确认后调用 `safecenter/vip/device/remove`，提交设备记录 `id` 字符串，仅当 `data.ret == true` 才移除本地行，失败保留原项并提示原因。加载先走 Android 客户端 eapi（官方头部），失败再以常规 eapi 兜底。
+- `VipRechargeActivity`：顶部展示当前会员（可刷新到期时间），下方为黑胶VIP、黑胶SVIP两张档位卡与「前往官方购买」按钮，不内嵌支付也不调用下单接口。黑胶VIP打开 `https://music.163.com/prime/m/purchase?vipType=110`；黑胶SVIP因官方 H5 没有直达新档位的参数（旧 `mppro=1` 会落到「豪华音乐包」），先提示用户在官方页顶部档位条切换，再打开 `https://music.163.com/prime/m/purchase`。`onResume` 调 `Api.vipMembership` 刷新并同步 `Prefs.vipType`，网络失败保留本地缓存等级并提示可到官方页查看。底部明确说明官方收款、不代收、不自动续费。
 - `LoginActivity`：扫码（ZXing 生成 512×512，2s 轮询 800/801/802/803）+ 手机号（国家码、60s 倒计时、先匿名注册再 weapi 登录）。
+- `ScanLoginActivity`（已登录设备授权）：内嵌 `android.hardware.Camera` 与 `AspectSurfaceView` 逐帧连续识别二维码 → `type=1` 上报已扫码 → 弹窗确认 → `type=2` 授权 / `type=3` 拒绝；账号触发 8810/8821 二次校验后进入 5 分钟冷却（`Prefs.qrRiskBlockUntil`），取景不可用时退回拍照识别。
 - `AboutActivity`：读 GitHub Releases latest，`isNewer` 逐段比较版本号，命中则 `DownloadManager` 下载并拉起安装。
 
 ### 7.8 自定义 View / 控件
@@ -546,6 +578,8 @@ next() 发现 orderPos 到头 && fmQueue && !fmWaitingAppend && fmNeedMore != nu
 | `MiniProgressRing`     | 迷你播放器环形进度 | 2dp 描边 + 14° 缺口；`setProgress(animated)` 450ms 线性补间                 |
 | `LongPressDelete`      | 长按进度删除    | `ViewOverlay` 上叠加半透明主题色矩形（自左向右生长）+ `PopupWindow` 提示；抬手/滚动取消；长按起手震动 |
 | `TabStrip`             | 分类条计算     | `activation()` 返回点亮程度（指示条前沿碰边界=0，中心重合=1），`blend()` 混色              |
+| `WrapLayout`           | 横屏设置卡片流   | 子 View 按内容宽度测量（`MATCH_PARENT` 独占整行），满行自动换行；间距 8dp              |
+| `AspectSurfaceView`    | 相机预览       | 按真实预览宽高比居中裁剪铺满父容器，避免二维码被拉伸                             |
 
 ***
 
@@ -610,6 +644,17 @@ LoginActivity.onCreate → ApiClient.warmSession()
 清除缓存 → clearAll(keepId = 当前播放 id)
 ```
 
+### 9.5 扫码授权登录（已登录设备）
+
+```text
+ScanLoginActivity（本机已登录）→ 打开相机预览 + ZXing 逐帧解码
+ → 识别到对方登录二维码 → Api.qrAuthStep(type=1)：标记「已扫码」
+ → 本机弹窗确认
+      ├─ 确认 → type=2 授权（对方轮询 qrCheck 得到 803 完成登录）
+      └─ 取消 → type=3 拒绝
+ → 若响应触发 8810/8821 二次安全校验 → 写入 Prefs.qrRiskBlockUntil（5 分钟冷却，期间不再请求）
+```
+
 ***
 
 ## 10. 编码规范与代码约定
@@ -642,8 +687,6 @@ LoginActivity.onCreate → ApiClient.warmSession()
 15. 注释写"为什么"而不是"做什么"，且大量记录**历史 bug 与对齐依据**（如"官方 lyrics.vue 的 transition"、"FakeDrag 速度未归零会甩页"、"RSA 必须 NoPadding"），是本项目最有价值的隐性知识。
 16. `CHANGELOG.md` 按版本记录"修复/调整"及原因，可作为回归测试清单。
 17. 纯逻辑抽成可单测对象：`CoverPalette`、`LyricMotion`、`TabStrip`（`app/src/test` 有 `CoverPaletteTest`、`LyricMotionTest`）。
-
-**发布约定**
-
-18. 每次改动版本号 +0.01；构建产物重命名为 `yesplaymusic-vX.X.X-debug.apk` 放在 `YesPlayMusic-Android/` 根目录（仓库内已保留 3.8.9\~3.8.26 的 APK）。
-19. 交互与视觉遵循 Material Design 3。
+18. 交互与视觉遵循 Material Design 3。
+19. 横屏设置页使用 `WrapLayout` + 一设置项一 `MaterialCardView`：卡片宽度随内容自适应，账号卡用 `match_parent` 独占一行；新增设置项时只需在 `layout-land/activity_settings.xml` 补一张卡片。
+20. 带图标的选项弹窗不再用 `setItems`，改为自定义行布局（如 `item_artist_option.xml`）并异步补图，避免弹窗打开被网络阻塞。

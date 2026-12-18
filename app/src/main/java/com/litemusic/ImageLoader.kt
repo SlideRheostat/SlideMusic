@@ -69,6 +69,13 @@ object ImageLoader {
         }
     }
 
+    /** 同步读取内存缓存（命中返回位图，未命中返回 null）：过渡动画首帧需要立即出图 */
+    fun cached(url: String?, targetPx: Int): Bitmap? {
+        if (url.isNullOrEmpty()) return null
+        val safe = if (url.startsWith("http://")) "https://" + url.substring(7) else url
+        return cache.get(sizedUrl(safe, targetPx))
+    }
+
     fun bitmap(url: String?, targetPx: Int, cb: (Bitmap?) -> Unit) {
         if (url.isNullOrEmpty()) { main.post { cb(null) }; return }
         // 接口返回的封面常是 http，统一升级为 https，避免明文流量被系统拦截

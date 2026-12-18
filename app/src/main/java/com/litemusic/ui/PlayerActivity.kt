@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
@@ -35,10 +36,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.litemusic.Api
@@ -51,13 +48,20 @@ import com.litemusic.Song
 import com.litemusic.player.PlayerService
 import com.litemusic.player.PlayerWidget
 
-class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
+class PlayerActivity : BaseActivity(), PlayerService.Listener {
 
     companion object {
+        /** 带「一镜到底」元素快照启动播放页 */
+        fun intentWithTransition(ctx: android.content.Context, spec: PlayerTransitionSpec): Intent =
+            Intent(ctx, PlayerActivity::class.java).also { PlayerTransition.write(it, spec) }
+
         /** 歌词内存缓存（LRU，最多 50 首；线程安全），旋转屏幕/重进播放页免重复请求 */
         private val lyricCache = object : LruCache<Long, List<LyricLine>>(50) {}
 
         private const val REQ_WRITE_STORAGE = 21
+
+        /** 封面色渐变的时长：与展开动画同量级，衔接自然 */
+        private const val ACCENT_FADE_MS = 400L
 
         // ---- 歌词行动画（逐行对照 YesPlayMusic 官方 src/views/lyrics.vue） ----
         /** 官方 .content / span 的 transition: all 0.35s cubic-bezier(0.25,0.46,0.45,0.94) */
@@ -148,9 +152,246 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
     /** 封面取色：进度条与当前歌词行使用，取不到封面或解析失败时回落主题色 */
     private var coverAccentColor = 0
     private var coverAccentToken = 0
+    /** 强调色渐变（封面色是异步算出来的，直接跳变太突兀） */
+    private var accentAnimator: ValueAnimator? = null
 
     /** 从小组件进入时服务可能已被回收：等待服务拉起的重试次数 */
     private var waitingRestore = 0
+
+    /** 由迷你播放器进入时的元素快照；非空表示需要跑一镜到底动画 */
+    private var transitionEnter: PlayerTransitionSpec? = null
+    /** 入场动画是否已经真正播放过（未播放完就退出时不做事先录好的倒放） */
+    private var transitionPlayed = false
+    /** 歌词回调和封面重置仍可更新布局，共享元素在交接前由转场层绘制。 */
+    private var transitionEntering = false
+    private val sharedContentAlpha: Float
+        get() = if (transitionEntering || transitionExiting) 0f else 1f
+    /** 退场倒放是否正在进行（防止连按返回重复触发） */
+    private var transitionExiting = false
+    /** 整页背景层：窗口是半透明的，背景靠这一层淡入淡出与下方页面交叉淡化 */
+    private var playerBg: View? = null
+    /** 播放页独有（迷你播放器里没有）的元素：只让它们淡入/淡出，共享元素保持纯位移 */
+    private var uniqueViews: List<View> = emptyList()
+
+    private val emphasizedDecelerate: Interpolator
+        get() = PathInterpolatorCompat.create(0.05f, 0.7f, 0.1f, 1f)
+
+    /**
+     * 播放页窗口是半透明的（见 Theme.LiteMusic.Player.Base），页面背景改由一层独立的全屏 View 提供，
+     * 这样才能做到「播放页背景淡入、迷你播放器背景淡出」的交叉淡化，而不是整窗瞬间切换。
+     */
+    private fun setupTransitionLayers() {
+        // 根布局原本自带不透明背景，会挡住下方页面；改为透明，交给背景层
+        findViewById<View>(R.id.player_root).setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        val bg = View(this).apply {
+            setBackgroundColor(themeColor(com.google.android.material.R.attr.colorSurface))
+        }
+        findViewById<ViewGroup>(android.R.id.content).addView(
+            bg,
+            0,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        playerBg = bg
+        val ids = intArrayOf(
+            R.id.btn_back, R.id.btn_trans_toggle, R.id.btn_queue, R.id.btn_add_to_playlist,
+            R.id.time_current, R.id.time_total, R.id.btn_mode, R.id.btn_like,
+            R.id.lyric_scroll, R.id.lyric_empty,
+        )
+        uniqueViews = ids.toList().mapNotNull { findViewById<View>(it) }
+    }
+
+    /** 迷你播放器里也有的元素（封面/歌名/歌手/上一首/播放/下一首/进度） */
+    private fun sharedViews(): List<View> = listOf(
+        cover, songName, songArtist,
+        findViewById(R.id.btn_prev), btnPlay, findViewById(R.id.btn_next), seek,
+    )
+
+    /**
+     * 入场：等本页把歌曲数据填进控件、布局稳定后再启动幽灵动画。
+     * 目标位置在动画期间逐帧重新取样，保证最后一帧幽灵与真实元素完全重合。
+     *
+     * 共享元素只做位移（幽灵落位那一帧整页显示并同时移除幽灵，没有淡入淡出）；
+     * 播放页独有元素在落位后再淡入。
+     */
+    private fun startEnterTransition(root: View, attempt: Int = 0) {
+        root.post {
+            val spec = transitionEnter ?: return@post
+            if (isFinishing || isDestroyed) return@post
+            // 数据还没填进控件时元素尺寸为 0，此时取到的目标坐标会让幽灵乱飞
+            val ready = songId > 0 && songName.text.isNotEmpty() &&
+                seek.width > 0 && seek.height > 0 && cover.width > 0 && songName.width > 0
+            if (!ready) {
+                if (attempt < 40) {
+                    root.postDelayed({ startEnterTransition(root, attempt + 1) }, 32)
+                } else {
+                    abortEnterTransition()
+                }
+                return@post
+            }
+            // 此刻才隐藏来源迷你播放条：在此之前下方页面保持原样，不会出现空白等待
+            TransitionHandoff.hideSource()
+            // 大封面还没解出来时先用迷你条的小图占位：否则幽灵落位后真实封面会短暂空白
+            if (ImageLoader.cached(spec.coverUrl, 600) == null) {
+                ImageLoader.cached(spec.coverUrl, 120)?.let { cover.setImageBitmap(it) }
+            }
+            // 共享元素由幽灵接管，真实控件先隐藏
+            for (v in sharedViews()) v.alpha = 0f
+            // 与幽灵首帧同一帧把整页显示出来（此时独有元素仍是 0，不会闪出内容）
+            root.alpha = 1f
+            // 背景淡入、独有元素淡入、幽灵位移动画三者同时开始、同时结束
+            playerBg?.animate()
+                ?.alpha(1f)
+                ?.setDuration(PlayerTransition.DURATION)
+                ?.setInterpolator(emphasizedDecelerate)
+                ?.start()
+            for (v in uniqueViews) {
+                v.animate()
+                    .alpha(1f)
+                    .setDuration(PlayerTransition.DURATION)
+                    .setInterpolator(emphasizedDecelerate)
+                    .start()
+            }
+            PlayerTransition.play(
+                findViewById(android.R.id.content),
+                from = spec,
+                toProvider = { captureTransitionSpec() },
+                ringToBar = true,
+                onLand = {
+                    transitionEntering = false
+                    for (v in sharedViews()) v.alpha = 1f
+                },
+                onEnd = { transitionPlayed = true },
+            )
+        }
+    }
+
+    /** 过渡无法播放时的兜底：直接把页面与来源迷你播放条恢复成正常状态 */
+    private fun abortEnterTransition() {
+        transitionEntering = false
+        findViewById<View>(R.id.player_root)?.alpha = 1f
+        playerBg?.alpha = 1f
+        for (v in uniqueViews) v.alpha = 1f
+        for (v in sharedViews()) v.alpha = 1f
+        TransitionHandoff.showSource()
+    }
+
+    /** 抓取本页各元素的屏幕位置，用于退场时倒放回迷你播放条 */
+    private fun captureTransitionSpec(): PlayerTransitionSpec? {
+        val svc = PlayerService.instance ?: return null
+        val song = svc.currentSong ?: return null
+        return PlayerTransitionSpec(
+            cover = PlayerTransition.screenRect(cover),
+            title = PlayerTransition.screenRect(songName),
+            artist = PlayerTransition.screenRect(songArtist),
+            prev = PlayerTransition.iconRect(findViewById<ImageButton>(R.id.btn_prev)),
+            play = PlayerTransition.iconRect(btnPlay),
+            next = PlayerTransition.iconRect(findViewById<ImageButton>(R.id.btn_next)),
+            seek = PlayerTransition.screenRect(seek),
+            titleText = songName.text?.toString().orEmpty(),
+            artistText = songArtist.text?.toString().orEmpty(),
+            coverUrl = song.cover,
+            titleSize = songName.textSize,
+            artistSize = songArtist.textSize,
+            progress = if (svc.duration > 0) svc.position.toFloat() / svc.duration else 0f,
+            playing = svc.playing,
+            titleSpacing = songName.letterSpacing,
+            artistSpacing = songArtist.letterSpacing,
+            progressColor = coverAccentColor,
+            progressTrackColor = themeColor(com.google.android.material.R.attr.colorSurfaceContainerHighest),
+        )
+    }
+
+    /**
+     * 退出：先在本页内倒放（共享元素缩回迷你播放条、背景淡出露出下方页面），
+     * 动画结束后才真正 finish，因此不会出现「先黑一下/页面瞬间消失」的突变。
+     */
+    override fun finish() {
+        // 退场动画进行中忽略重复的返回，等动画结束再真正关闭
+        if (transitionExiting) return
+        if (canPlayExitTransition()) {
+            startExitTransition()
+            return
+        }
+        if (transitionEnter != null) {
+            // 入场没播完或无法倒放：直接关闭，并确保来源迷你播放条恢复可见
+            TransitionHandoff.showSource()
+        }
+        finishNow(disableTransition = transitionEnter != null)
+    }
+
+    private fun finishNow(disableTransition: Boolean) {
+        super.finish()
+        if (disableTransition) {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun canPlayExitTransition(): Boolean =
+        transitionEnter != null && transitionPlayed && !transitionExiting && !isFinishing && !isDestroyed
+
+    private fun startExitTransition() {
+        val from = captureTransitionSpec()
+        // 迷你播放条此刻的真实位置（没有则退回入场时的快照）
+        val to = TransitionHandoff.captureSourceSpec() ?: transitionEnter
+        val parent = findViewById<ViewGroup>(android.R.id.content)
+        // 歌词模式封面是 GONE，没有可位移的共享元素：只把背景淡出，同样不会整页瞬间消失
+        if (from == null || to == null || parent.width <= 0 || cover.width <= 0) {
+            fadeOutAndFinish()
+            return
+        }
+        transitionExiting = true
+        btnPlay.animate().cancel()
+        // 共享元素由幽灵在同一帧接管（位置完全一致），真实控件立即隐藏，避免同屏两份
+        for (v in sharedViews()) v.alpha = 0f
+        // 独有元素与背景跟随同一条时间轴淡出（入场动画的倒放）
+        for (v in uniqueViews) {
+            v.animate()
+                .alpha(0f)
+                .setDuration(PlayerTransition.DURATION)
+                .setInterpolator(emphasizedDecelerate)
+                .start()
+        }
+        playerBg?.animate()
+            ?.alpha(0f)
+            ?.setDuration(PlayerTransition.DURATION)
+            ?.setInterpolator(emphasizedDecelerate)
+            ?.start()
+        PlayerTransition.play(
+            parent,
+            from = from,
+            // 迷你播放条的位置每帧重新取样：动画期间换歌/改布局时幽灵也能跟着落位
+            toProvider = { TransitionHandoff.captureSourceSpec() ?: to },
+            ringToBar = false,
+            onLand = { TransitionHandoff.showSource() },
+        ) {
+            finishNow(disableTransition = true)
+        }
+    }
+
+    /** 无法做元素位移时的退场：页面与背景一起淡出后再关闭 */
+    private fun fadeOutAndFinish() {
+        transitionExiting = true
+        for (v in uniqueViews) v.alpha = 0f
+        playerBg?.animate()
+            ?.alpha(0f)
+            ?.setDuration(PlayerTransition.DURATION)
+            ?.setInterpolator(emphasizedDecelerate)
+            ?.start()
+        findViewById<View>(R.id.player_root)
+            ?.animate()
+            ?.alpha(0f)
+            ?.setDuration(PlayerTransition.DURATION)
+            ?.setInterpolator(emphasizedDecelerate)
+            ?.withEndAction {
+                TransitionHandoff.showSource()
+                finishNow(disableTransition = true)
+            }
+            ?.start()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,6 +449,22 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         btnPlay.setOnClickListener { PlayerService.instance?.togglePlay() }
         findViewById<ImageButton>(R.id.btn_prev).setOnClickListener { requestSongStep(-1) }
         findViewById<ImageButton>(R.id.btn_next).setOnClickListener { requestSongStep(1) }
+
+        // ---- 迷你播放器 → 播放页「一镜到底」入场动画 ----
+        setupTransitionLayers()
+        // 旋转屏幕重建时不再重放（快照是旧方向的位置）
+        transitionEnter = if (savedInstanceState == null) PlayerTransition.read(intent) else null
+        if (transitionEnter != null) {
+            transitionEntering = true
+            val root = findViewById<View>(R.id.player_root)
+            // 整页先隐藏：绑定歌曲时有多处会把封面/歌名的 alpha 重新设回 1，
+            // 若只逐个隐藏元素，首帧到动画启动之间会闪出一个完整的播放页。
+            root.alpha = 0f
+            playerBg?.alpha = 0f
+            for (v in uniqueViews) v.alpha = 0f
+            for (v in sharedViews()) v.alpha = 0f
+            startEnterTransition(root)
+        }
         // 竖屏：在封面上左滑下一首、右滑上一首，滑动过程封面跟手位移；轻点切换歌词；长按下载封面
         // 自行消费触摸事件，否则 View 自带的长按判定会与手势冲突（误弹下载封面）
         val coverTouchSlop = ViewConfiguration.get(this).scaledTouchSlop
@@ -347,7 +604,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
 
     override fun onStart() {
         super.onStart()
-        applyPlayerWindow()
+        applyKeepScreenOn()
         PlayerService.addListener(this)
         val s = PlayerService.instance
         if (s == null) {
@@ -387,13 +644,14 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
+        // 基类在这里按「全屏模式 + 横屏」重设状态栏（弹窗关闭后系统会恢复状态栏）
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
-        // 旧版本从弹窗（如“译”）返回时系统会恢复状态栏，而窗口标记仍是全屏，
-        // 仅比较 systemUiVisibility 会跳过重新应用；这里统一重设一次。
-        applyPlayerWindow()
+        applyKeepScreenOn()
         if (Build.VERSION.SDK_INT < 21) {
-            window.decorView.postDelayed({ if (hasWindowFocus()) applyPlayerWindow() }, 120)
+            // 旧版本窗口标记不会随弹窗变化，addFlags/clearFlags 每次都触发窗口属性重新下发，
+            // 这是旧版本能可靠恢复全屏的关键
+            window.decorView.postDelayed({ if (hasWindowFocus()) applyFullscreenMode() }, 120)
         }
     }
 
@@ -402,34 +660,12 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         super.onStop()
     }
 
-    /** 播放页窗口模式：防熄屏 + 全屏（隐藏顶部状态栏），设置修改后再次进入生效 */
-    private fun applyPlayerWindow() {
+    /** 播放页防熄屏（全屏由 [BaseActivity] 统一按“横屏 + 全屏模式”处理） */
+    private fun applyKeepScreenOn() {
         if (Prefs.keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        val fullscreen = Prefs.playerFullscreen && isLand
-        if (Build.VERSION.SDK_INT < 21) {
-            // Android 4.x 没有 WindowInsetsController：窗口标记 + systemUiVisibility 双重控制。
-            // 弹窗关闭后系统会恢复状态栏，而窗口标记不会变；addFlags/clearFlags 每次都会
-            // 触发窗口属性重新下发，这是旧版本能可靠恢复全屏的关键。
-            if (fullscreen) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            }
-            window.decorView.systemUiVisibility =
-                if (fullscreen) View.SYSTEM_UI_FLAG_FULLSCREEN else View.SYSTEM_UI_FLAG_VISIBLE
-        } else {
-            val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (fullscreen) {
-                controller.hide(WindowInsetsCompat.Type.statusBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.statusBars())
-            }
         }
     }
 
@@ -449,7 +685,9 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         val oldId = songId
         songName.text = song.name
         songArtist.text = song.artists
-        if (animateCover && song.id != oldId && coverContainer.visibility == View.VISIBLE) {
+        if (animateCover && !transitionEntering && !transitionExiting &&
+            song.id != oldId && coverContainer.visibility == View.VISIBLE
+        ) {
             loadCoverAnimated(song, direction)
         } else {
             cancelCoverSwap()
@@ -524,17 +762,35 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
 
     private fun applyCoverAccent(raw: Int?) {
         val surface = themeColor(com.google.android.material.R.attr.colorSurface)
-        coverAccentColor = if (raw == null) {
+        val target = if (raw == null) {
             accentColor
         } else {
             CoverPalette.ensureForegroundContrast(raw, surface, COVER_ACCENT_CONTRAST)
         }
-        seek.setTag(R.id.tag_custom_indicator, coverAccentColor)
-        seek.setIndicatorColor(coverAccentColor)
+        val from = if (coverAccentColor == 0) target else coverAccentColor
+        accentAnimator?.cancel()
+        if (from == target) {
+            setAccentColor(target)
+            return
+        }
+        // 封面色是异步算出来的：颜色直接跳变会很突兀（尤其在展开动画里），这里做渐变过渡
+        accentAnimator = ValueAnimator.ofObject(ArgbEvaluator(), from, target).apply {
+            duration = ACCENT_FADE_MS
+            interpolator = LinearInterpolator()
+            addUpdateListener { setAccentColor(it.animatedValue as Int) }
+            start()
+        }
+    }
+
+    /** 应用进度条/当前歌词行的强调色（过渡动画逐帧调用，因此只改进色不改其它状态） */
+    private fun setAccentColor(color: Int) {
+        coverAccentColor = color
+        seek.setTag(R.id.tag_custom_indicator, color)
+        seek.setIndicatorColor(color)
         // 歌词可能已构建并高亮，直接同步当前行的颜色（不重播动画）
         val row = lyricRows.getOrNull(currentLyricIndex) ?: return
-        (row.getChildAt(0) as? TextView)?.setTextColor(coverAccentColor)
-        (row.getChildAt(1) as? TextView)?.setTextColor(coverAccentColor)
+        (row.getChildAt(0) as? TextView)?.setTextColor(color)
+        (row.getChildAt(1) as? TextView)?.setTextColor(color)
     }
 
     /**
@@ -581,7 +837,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         // 竖屏跟手切歌：封面可能已被拖到某个偏移，动画从这里继续滑出，避免瞬间跳回 0
         val startX = coverDragOffsetX
         coverDragOffsetX = 0f
-        cover.alpha = 1f
+        cover.alpha = sharedContentAlpha
         cover.translationY = 0f
         cover.rotation = 0f
         cover.scaleX = 1f
@@ -740,7 +996,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
     }
 
     private fun resetCoverTransform() {
-        cover.alpha = 1f
+        cover.alpha = sharedContentAlpha
         cover.translationX = 0f
         cover.translationY = 0f
         cover.rotation = 0f
@@ -869,15 +1125,15 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         if (isLand) {
             coverContainer.visibility = View.VISIBLE
             cover.visibility = View.VISIBLE
-            cover.alpha = 1f
+            cover.alpha = sharedContentAlpha
             expandArtist()
             lyricScroll.visibility = if (lyrics.isNotEmpty()) View.VISIBLE else View.GONE
             lyricScroll.alpha = 1f
             lyricEmpty.alpha = 1f
             songName.visibility = View.VISIBLE
             songArtist.visibility = View.VISIBLE
-            songName.alpha = 1f
-            songArtist.alpha = 1f
+            songName.alpha = sharedContentAlpha
+            songArtist.alpha = sharedContentAlpha
             btnTrans.visibility = if (hasAux) View.VISIBLE else View.GONE
             btnTrans.alpha = 1f
             playerBottom.translationY = 0f
@@ -886,11 +1142,11 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
             return
         }
         playerBottom.translationY = 0f
-        cover.alpha = 1f
+        cover.alpha = sharedContentAlpha
         lyricScroll.alpha = 1f
         lyricEmpty.alpha = 1f
-        songName.alpha = 1f
-        songArtist.alpha = 1f
+        songName.alpha = sharedContentAlpha
+        songArtist.alpha = sharedContentAlpha
         if (lyricShown) {
             cancelCoverSwap()
             captureArtistMetrics()
@@ -946,7 +1202,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         setArtistArea(0, 0, 0)
         artistScroll.visibility = View.GONE
         artistScroll.alpha = 1f
-        songArtist.alpha = 1f
+        songArtist.alpha = sharedContentAlpha
     }
 
     private fun expandArtist() {
@@ -957,7 +1213,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         artistScroll.layoutParams = lp
         artistScroll.visibility = View.VISIBLE
         artistScroll.alpha = 1f
-        songArtist.alpha = 1f
+        songArtist.alpha = sharedContentAlpha
     }
 
     /**
@@ -968,7 +1224,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         setArtistArea(artistFullViewHeight, artistFullMarginTop, artistFullMarginBottom)
         artistScroll.visibility = View.VISIBLE
         artistScroll.alpha = 1f
-        songArtist.alpha = 1f
+        songArtist.alpha = sharedContentAlpha
     }
 
     private fun topRowHeight(): Float = (songInfo.parent as? View)?.height?.toFloat() ?: 0f
@@ -1014,12 +1270,12 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
 
         coverContainer.visibility = View.VISIBLE
         cover.visibility = View.VISIBLE
-        cover.alpha = 1f
+        cover.alpha = sharedContentAlpha
         if (cover.width > 0) lastCoverSize = cover.width
         artistScroll.visibility = View.VISIBLE
         artistScroll.alpha = 1f
-        songName.alpha = 1f
-        songArtist.alpha = 1f
+        songName.alpha = sharedContentAlpha
+        songArtist.alpha = sharedContentAlpha
         lyricScroll.visibility = if (lyrics.isNotEmpty()) View.VISIBLE else View.GONE
         lyricScroll.alpha = 0f
         lyricEmpty.visibility = if (lyrics.isEmpty() && !lyricLoading) View.VISIBLE else View.GONE
@@ -1070,7 +1326,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
                 override fun onAnimationEnd(animation: Animator) {
                     lyricTransition = null
                     coverContainer.visibility = View.GONE
-                    cover.alpha = 1f
+                    cover.alpha = sharedContentAlpha
                     collapseArtist()
                     setControlTopSpaceHeight(spacerCompact)
                     playerBottom.translationY = 0f
@@ -1119,7 +1375,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         artistScroll.visibility = View.VISIBLE
         setArtistArea(0, 0, 0)
         artistScroll.alpha = 0f
-        songName.alpha = 1f
+        songName.alpha = sharedContentAlpha
         songArtist.alpha = 0f
         lyricScroll.alpha = 1f
         lyricEmpty.alpha = 1f
@@ -1157,7 +1413,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
                 override fun onAnimationEnd(animation: Animator) {
                     lyricTransition = null
                     playerBottom.translationY = 0f
-                    cover.alpha = 1f
+                    cover.alpha = sharedContentAlpha
                     finishExpandArtist()
                     setControlTopSpaceHeight(spacerFull.toInt())
                     lyricScroll.visibility = View.GONE
@@ -1383,7 +1639,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
 
     private fun saveCoverBitmap(bmp: Bitmap, songId: Long) {
         Thread {
-            val name = "YesPlayMusic_${songId}_${System.currentTimeMillis()}.jpg"
+            val name = "SlideMusic_${songId}_${System.currentTimeMillis()}.jpg"
             var ok = false
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1392,7 +1648,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
                         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                         put(
                             MediaStore.Images.Media.RELATIVE_PATH,
-                            Environment.DIRECTORY_PICTURES + "/YesPlayMusic"
+                            Environment.DIRECTORY_PICTURES + "/SlideMusic"
                         )
                         put(MediaStore.Images.Media.IS_PENDING, 1)
                     }
@@ -1412,7 +1668,7 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
                     @Suppress("DEPRECATION")
                     val dir = java.io.File(
                         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                        "YesPlayMusic",
+                        "SlideMusic",
                     )
                     if (dir.exists() || dir.mkdirs()) {
                         java.io.FileOutputStream(java.io.File(dir, name)).use {
@@ -1584,14 +1840,14 @@ class PlayerActivity : AppCompatActivity(), PlayerService.Listener {
         btnPlay.animate().cancel()
         if (!animate) {
             btnPlay.setImageResource(res)
-            btnPlay.alpha = 1f
+            btnPlay.alpha = sharedContentAlpha
             return
         }
         btnPlay.animate().alpha(0f).setDuration(90)
             .setInterpolator(emphasizedAccelerate())
             .withEndAction {
                 btnPlay.setImageResource(res)
-                btnPlay.animate().alpha(1f).setDuration(180)
+                btnPlay.animate().alpha(sharedContentAlpha).setDuration(180)
                     .setInterpolator(emphasizedDecelerate()).start()
             }.start()
     }

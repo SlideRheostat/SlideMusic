@@ -1,4 +1,4 @@
-package com.litemusic.ui
+﻿package com.litemusic.ui
 
 import android.app.Activity
 import android.content.Intent
@@ -46,9 +46,18 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
     init {
         landscape = card.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (landscape) adaptForLandscape()
-        setupArtistMarquee()
+        setupArtistLabel()
         card.setOnClickListener {
-            activity.startActivity(Intent(activity, PlayerActivity::class.java))
+            val spec = captureTransitionSpec()
+            if (spec == null) {
+                activity.startActivity(Intent(activity, PlayerActivity::class.java))
+            } else {
+                // 播放页窗口是半透明的，用「一镜到底」过渡时关掉系统 Activity 切换动画
+                TransitionHandoff.attachSource(this)
+                activity.startActivity(PlayerActivity.intentWithTransition(activity, spec))
+                @Suppress("DEPRECATION")
+                activity.overridePendingTransition(0, 0)
+            }
         }
         play.setOnClickListener { PlayerService.instance?.togglePlay() }
         prev.setOnClickListener { PlayerService.instance?.prev() }
@@ -90,12 +99,13 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
         card.post { updateTextWidth() }
     }
 
-    /** 歌手名固定为跑马灯（单行 + 无限次滚动）：文本不超出宽度时静止不动 */
-    private fun setupArtistMarquee() {
+    /**
+     * 歌手名固定单行、超出省略（不再做跑马灯滚动）。
+     */
+    private fun setupArtistLabel() {
         artist.setSingleLine(true)
-        artist.ellipsize = TextUtils.TruncateAt.MARQUEE
-        artist.marqueeRepeatLimit = -1
-        artist.isSelected = true
+        artist.ellipsize = TextUtils.TruncateAt.END
+        artist.isSelected = false
     }
 
     /**
@@ -170,19 +180,63 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
         if (enabled && !tv.isSelected) tv.isSelected = true
     }
 
-    /** 切歌后让歌手名的跑马灯从起点重新滚动 */
-    private fun restartArtistMarquee() {
+    /** 切歌后重置歌手名从省略号状态开始（已不做滚动动画） */
+    private fun resetArtistLabel() {
         artist.isSelected = false
-        artist.isSelected = true
     }
 
     fun onStart() {
         PlayerService.addListener(this)
+        // 兜底：过渡动画被中断时不要让迷你播放条一直不可见
+        if (card.visibility == View.VISIBLE) card.alpha = 1f
         sync()
     }
 
     fun onStop() {
         PlayerService.removeListener(this)
+    }
+
+    // ---------- 播放页「一镜到底」过渡 ----------
+
+    /** 迷你播放条当前各元素的位置快照（屏幕坐标）；无歌或未显示时返回 null */
+    fun captureTransitionSpec(): PlayerTransitionSpec? {
+        val s = PlayerService.instance ?: return null
+        val song = s.currentSong ?: return null
+        if (card.visibility != View.VISIBLE || card.width <= 0) return null
+        val ringBox = progressRing.parent as? View ?: progressRing
+        return PlayerTransitionSpec(
+            cover = PlayerTransition.screenRect(cover),
+            title = PlayerTransition.screenRect(title),
+            artist = PlayerTransition.screenRect(artist),
+            prev = PlayerTransition.iconRect(prev),
+            play = PlayerTransition.iconRect(play),
+            next = PlayerTransition.iconRect(next),
+            seek = PlayerTransition.screenRect(ringBox),
+            titleText = title.text?.toString().orEmpty(),
+            artistText = artist.text?.toString().orEmpty(),
+            coverUrl = song.cover,
+            titleSize = title.textSize,
+            artistSize = artist.textSize,
+            progress = if (s.duration > 0) s.position.toFloat() / s.duration else 0f,
+            playing = s.playing,
+            card = PlayerTransition.screenRect(card),
+            titleSpacing = title.letterSpacing,
+            artistSpacing = artist.letterSpacing,
+            progressColor = progressRing.indicatorColor,
+            progressTrackColor = progressRing.trackColor,
+        )
+    }
+
+    /** 幽灵视图接管迷你播放条的同一帧：隐藏真实卡片，避免同屏出现两份 */
+    internal fun hideForTransition() {
+        card.animate().cancel()
+        card.alpha = 0f
+    }
+
+    /** 幽灵落位后恢复真实卡片 */
+    internal fun showAfterTransition() {
+        card.animate().cancel()
+        card.alpha = 1f
     }
 
     private fun sync() {
@@ -211,7 +265,7 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
         artist.text = song.artists
         // 横屏：文本列宽度跟着歌名重算，保证完整显示；歌手名跑马灯从头滚动
         if (landscape) updateTextWidth()
-        restartArtistMarquee()
+        resetArtistLabel()
         ImageLoader.load(cover, song.cover, 120)
         applyPlayIcon(s.playing)
         // 切歌/回到前台/拖动进度后同步真实进度（不补间，立即落在正确位置）

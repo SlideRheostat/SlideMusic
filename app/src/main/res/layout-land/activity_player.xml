@@ -2,6 +2,7 @@
 <!-- 横屏（平板等）：左列封面+信息+进度+控制，右列歌词，全部同屏（参照网页端播放页分区） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/player_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/colorSurface"

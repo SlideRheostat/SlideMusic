@@ -45,4 +45,7 @@
 
     <!-- 搜索框填充色（暗色在 values-night 覆盖） -->
     <color name="search_box">#EEDFDC</color>
+
+    <!-- 应用图标（自适应图标）背景：与提供的新 logo 底色一致 -->
+    <color name="ic_launcher_background">#6B1712</color>
 </resources>

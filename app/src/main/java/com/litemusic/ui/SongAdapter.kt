@@ -33,6 +33,7 @@ class SongAdapter(
     private val onSizeLongClick: ((Song) -> Unit)? = null,
     /** 长按整行时回调；为空时不挂长按手势 */
     private val onItemLongClick: ((Song) -> Unit)? = null,
+    private val detailRow: Int = 0,
     private val onClick: (Int) -> Unit,
 ) : RecyclerView.Adapter<SongAdapter.VH>() {
 
@@ -42,6 +43,7 @@ class SongAdapter(
         val artist: TextView = v.findViewById(R.id.artist)
         val size: TextView = v.findViewById(R.id.size)
         val like: ImageButton = v.findViewById(R.id.btn_like)
+        val trackNumber: TextView? = v.findViewById(R.id.track_number)
         val albumColumn: TextView? = v.findViewById(R.id.album_column)
 
         var onSingleTap: (() -> Unit)? = null
@@ -66,7 +68,7 @@ class SongAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        return VH(LayoutInflater.from(parent.context).inflate(R.layout.item_song, parent, false))
+        return VH(LayoutInflater.from(parent.context).inflate(if (detailRow == 0) R.layout.item_song else detailRow, parent, false))
     }
 
     override fun getItemCount(): Int = songs.size
@@ -75,6 +77,18 @@ class SongAdapter(
         val song = songs[position]
         h.itemView.tag = song.id
         h.name.text = song.name
+        h.trackNumber?.let {
+            it.text = (position + 1).toString()
+            val line = android.text.SpannableStringBuilder(song.name)
+            if (song.artists.isNotBlank()) {
+                val start = line.length
+                line.append(" · ").append(song.artists)
+                line.setSpan(android.text.style.ForegroundColorSpan(h.artist.currentTextColor), start, line.length, 0)
+                line.setSpan(android.text.style.RelativeSizeSpan(0.85f), start, line.length, 0)
+            }
+            h.name.text = line
+            h.artist.visibility = View.GONE
+        }
         // 横屏布局有独立专辑列：歌手留在歌名下方，专辑放入右列；竖屏仍合并为一行
         val albumColumn = h.albumColumn
         if (albumColumn != null) {
@@ -95,7 +109,7 @@ class SongAdapter(
         } else {
             h.artist.text = "${song.artists} - ${song.album}"
         }
-        ImageLoader.load(h.cover, song.cover, 120)
+        if (h.trackNumber == null) ImageLoader.load(h.cover, song.cover, 120)
         // 缓存列表：行尾显示该歌曲占用的体积；长按整行可删除缓存
         val bytes = sizes[song.id] ?: 0L
         if (bytes > 0) {

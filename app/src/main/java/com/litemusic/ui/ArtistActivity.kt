@@ -4,22 +4,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.litemusic.Api
@@ -37,7 +34,7 @@ import com.litemusic.player.PlayerWidget
  * 竖屏：顶栏展示艺人信息，下方用「音乐库式」分类按钮切换热门歌曲（12 首）/ 所有专辑 / EP 和单曲。
  * 横屏：顶栏固定，大头像与统计信息随页面滚动收起，头像缩小并滑入返回键所在的一行。
  */
-class ArtistActivity : AppCompatActivity() {
+class ArtistActivity : BaseActivity() {
 
     companion object {
         private const val EXTRA_ID = "id"
@@ -47,7 +44,7 @@ class ArtistActivity : AppCompatActivity() {
             Intent(ctx, ArtistActivity::class.java)
                 .putExtra(EXTRA_ID, id).putExtra(EXTRA_NAME, name)
 
-        /** 歌曲 → 歌手主页：单歌手直达，多歌手弹出选择 */
+        /** 歌曲 → 歌手主页：单歌手直达，多歌手弹出选择（每行带头像） */
         fun openFromSong(ctx: Context, song: Song) {
             val list = song.artistList.filter { it.first > 0 && it.second.isNotEmpty() }
             if (list.isEmpty()) return
@@ -55,12 +52,47 @@ class ArtistActivity : AppCompatActivity() {
                 ctx.startActivity(launch(ctx, list[0].first, list[0].second))
                 return
             }
-            MaterialAlertDialogBuilder(ctx)
-                .setTitle(R.string.choose_artist)
-                .setItems(list.map { it.second }.toTypedArray()) { _, i ->
-                    ctx.startActivity(launch(ctx, list[i].first, list[i].second))
+            val density = ctx.resources.displayMetrics.density
+            val container = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, (8 * density).toInt(), 0, 0)
+            }
+            var dialog: androidx.appcompat.app.AlertDialog? = null
+            for ((id, name) in list) {
+                val row = LayoutInflater.from(ctx)
+                    .inflate(R.layout.item_artist_option, container, false)
+                row.findViewById<TextView>(R.id.artist_option_name).text = name
+                val avatar = row.findViewById<ImageView>(R.id.artist_option_avatar)
+                row.setOnClickListener {
+                    dialog?.dismiss()
+                    ctx.startActivity(launch(ctx, id, name))
                 }
+                container.addView(row)
+                // 头像异步拉取：弹窗先显示默认人像，成功后替换；失败保留默认图标
+                Api.artistInfo(id) { r ->
+                    val cover = r.getOrNull()?.cover
+                    if (!cover.isNullOrEmpty()) {
+                        ImageLoader.bitmap(cover, 120) { bmp ->
+                            if (bmp != null && avatar.isAttachedToWindow) avatar.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
+            val scroll = android.widget.ScrollView(ctx).apply {
+                addView(
+                    container,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ),
+                )
+            }
+            dialog = MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.choose_artist)
+                .setView(scroll)
+                .setNegativeButton(android.R.string.cancel, null)
                 .show()
+            if (ctx is android.app.Activity) dialog?.let { ThemeAccent.applyDialog(it, ctx) }
         }
 
         private const val SECTION_SONGS = 0
@@ -79,14 +111,10 @@ class ArtistActivity : AppCompatActivity() {
 
     private lateinit var recycler: RecyclerView
     private lateinit var loading: LoadingBar
-    private var followBtnTop: MaterialButton? = null
-    private var followBtnBig: MaterialButton? = null
-    private var followBtnSmall: MaterialButton? = null
+    private var followBtnTop: ImageButton? = null
+    private var followBtnBig: ImageButton? = null
     private var artistAvatar: ImageView? = null
-    private var artistInfo: View? = null
     private var artistNameBig: TextView? = null
-    private var artistNameSmall: TextView? = null
-    private var artistStatsSmall: TextView? = null
     private var artistStatsBig: TextView? = null
     private var btnPlayBig: MaterialButton? = null
 
@@ -109,13 +137,6 @@ class ArtistActivity : AppCompatActivity() {
     private var gridLayoutManager: GridLayoutManager? = null
     private var mini: MiniPlayerController? = null
 
-    // 横屏头部收起动画的测量结果
-    private var morphMeasured = false
-    private var avatarExpandedX = 0f
-    private var avatarExpandedY = 0f
-    private var avatarTargetX = 0f
-    private var avatarTargetY = 0f
-
     private val isLandscape: Boolean
         get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -127,7 +148,7 @@ class ArtistActivity : AppCompatActivity() {
         passedName = intent.getStringExtra(EXTRA_NAME) ?: ""
         findViewById<TextView>(R.id.artist_name)?.text = passedName
         findViewById<ImageButton>(R.id.btn_back)?.setOnClickListener { finish() }
-        followBtnTop = findViewById<MaterialButton>(R.id.btn_follow)?.apply {
+        followBtnTop = findViewById<ImageButton>(R.id.btn_follow)?.apply {
             setOnClickListener { toggleFollow() }
         }
 
@@ -155,25 +176,18 @@ class ArtistActivity : AppCompatActivity() {
             }
             recycler.layoutManager = gridLayoutManager
 
-            artistAvatar = findViewById(R.id.artist_avatar)
-            artistInfo = findViewById(R.id.artist_info)
-            artistNameBig = findViewById(R.id.artist_name_big)
-            artistNameSmall = findViewById(R.id.artist_name_small)
-            artistStatsSmall = findViewById(R.id.artist_stats_small)
-            artistStatsBig = findViewById(R.id.artist_stats_big)
+            artistAvatar = findViewById(R.id.detail_cover)
+            artistNameBig = findViewById(R.id.title)
+            artistStatsBig = findViewById(R.id.subtitle)
             btnPlayBig = findViewById(R.id.btn_play_artist)
-            followBtnBig = findViewById<MaterialButton>(R.id.btn_follow_big)?.apply {
-                setOnClickListener { toggleFollow() }
-            }
-            followBtnSmall = findViewById<MaterialButton>(R.id.btn_follow_small)?.apply {
+            followBtnBig = findViewById<ImageButton>(R.id.btn_follow_big)?.apply {
                 setOnClickListener { toggleFollow() }
             }
             btnPlayBig?.setOnClickListener {
                 if (songs.isNotEmpty()) PlayerService.play(this, songs, 0)
             }
             artistNameBig?.text = passedName
-            artistNameSmall?.text = passedName
-            setupHeaderMorph()
+            setupDetailCollapse(findViewById(R.id.title), findViewById(R.id.subtitle))
         } else {
             recycler.layoutManager = LinearLayoutManager(this)
             findViewById<MaterialButton>(R.id.btn_artist_section)?.setOnClickListener {
@@ -259,13 +273,7 @@ class ArtistActivity : AppCompatActivity() {
         }
         val name = a?.name?.ifEmpty { passedName } ?: passedName
         artistNameBig?.text = name
-        artistNameSmall?.text = name
         artistStatsBig?.text = getString(
-            R.string.artist_stats,
-            a?.trackCount ?: 0,
-            albumCountOf(a),
-        )
-        artistStatsSmall?.text = getString(
             R.string.artist_stats,
             a?.trackCount ?: 0,
             albumCountOf(a),
@@ -368,67 +376,6 @@ class ArtistActivity : AppCompatActivity() {
 
     // ---------- 横屏头部收起动画 ----------
 
-    private fun setupHeaderMorph() {
-        val appBar = findViewById<AppBarLayout>(R.id.artist_app_bar) ?: return
-        appBar.addOnOffsetChangedListener { layout, offset ->
-            val range = layout.totalScrollRange
-            if (range <= 0) return@addOnOffsetChangedListener
-            applyHeaderMorph(offset, range)
-        }
-    }
-
-    /**
-     * 滚动进度 t=0 展开、t=1 完全收起。
-     * 头像覆盖层始终位于根布局，按进度缩小并平移到顶栏槽位；
-     * 头部信息快速淡出，顶栏的名称/统计/关注在后半程淡入并轻微右移归位。
-     */
-    private fun applyHeaderMorph(offset: Int, range: Int) {
-        val avatar = artistAvatar ?: return
-        if (avatar.width <= 0) return
-        if (!morphMeasured) {
-            val slot = findViewById<View>(R.id.avatar_slot) ?: return
-            val parent = avatar.parent as? View ?: return
-            val sLoc = IntArray(2)
-            val pLoc = IntArray(2)
-            slot.getLocationOnScreen(sLoc)
-            parent.getLocationOnScreen(pLoc)
-            avatarTargetX = sLoc[0] + slot.width / 2f - pLoc[0]
-            avatarTargetY = sLoc[1] + slot.height / 2f - pLoc[1]
-            avatarExpandedX = avatar.x + avatar.width / 2f
-            avatarExpandedY = avatar.y + avatar.height / 2f
-            morphMeasured = true
-        }
-        val t = (-offset.toFloat() / range).coerceIn(0f, 1f)
-        val targetScale = dp(32).toFloat() / avatar.width.coerceAtLeast(1)
-        val scale = 1f + (targetScale - 1f) * t
-        avatar.scaleX = scale
-        avatar.scaleY = scale
-        avatar.translationX = (avatarTargetX - avatarExpandedX) * t
-        avatar.translationY = (avatarTargetY - avatarExpandedY) * t
-
-        artistInfo?.alpha = (1f - t * 2.6f).coerceIn(0f, 1f)
-        // 信息区淡出后不再响应点击，避免点到透明按钮
-        val infoClickable = t < 0.3f
-        btnPlayBig?.isClickable = infoClickable
-        followBtnBig?.isClickable = infoClickable
-        val small = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
-        val slide = (1f - small) * dp(12)
-        artistNameSmall?.apply {
-            alpha = small
-            translationX = slide
-        }
-        artistStatsSmall?.apply {
-            alpha = small
-            translationX = slide
-        }
-        followBtnSmall?.apply {
-            alpha = small
-            translationX = slide
-            // 完全收起前不响应点击，避免点到透明按钮
-            isClickable = small > 0.4f
-        }
-    }
-
     // ---------- 关注 ----------
 
     private fun toggleFollow() {
@@ -440,7 +387,6 @@ class ArtistActivity : AppCompatActivity() {
         followBusy = true
         followBtnTop?.isEnabled = false
         followBtnBig?.isEnabled = false
-        followBtnSmall?.isEnabled = false
         val target = !followed
         Api.artistSub(artistId, target) { r ->
             if (isFinishing) return@artistSub
@@ -459,46 +405,18 @@ class ArtistActivity : AppCompatActivity() {
     }
 
     private fun updateFollowBtn() {
-        val text = getString(if (followed) R.string.followed else R.string.follow)
-        followBtnTop?.apply {
-            this.text = text
-            isEnabled = true
-            visibility = if (isLandscape) View.GONE else View.VISIBLE
-            applyFollowStyle(this)
-        }
-        followBtnBig?.apply {
-            this.text = text
-            isEnabled = true
-            applyFollowStyle(this)
-        }
-        followBtnSmall?.apply {
-            this.text = text
-            isEnabled = true
-            applyFollowStyle(this)
-        }
-    }
-
-    /**
-     * 统一横竖屏关注按钮状态：
-     * 未关注 → 透明底 + 描边（当前横屏空心样式）；已关注 → 主题色实心按钮。
-     */
-    private fun applyFollowStyle(button: MaterialButton) {
-        val accent = ThemeAccent.primary(this)
-        val outline = MaterialColors.getColor(
-            button, com.google.android.material.R.attr.colorOutline, 0
+        val label = getString(if (followed) R.string.followed else R.string.follow)
+        val icon = if (followed) R.drawable.ic_heart_filled else R.drawable.ic_heart
+        val tint = com.google.android.material.color.MaterialColors.getColor(
+            recycler, com.google.android.material.R.attr.colorOnSurfaceVariant
         )
-        if (followed) {
-            val onAccent = ThemeAccent.onAccent(accent)
-            button.backgroundTintList = ColorStateList.valueOf(accent)
-            button.setTextColor(onAccent)
-            button.iconTint = ColorStateList.valueOf(onAccent)
-            button.strokeWidth = 0
-        } else {
-            button.backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
-            button.setTextColor(accent)
-            button.iconTint = ColorStateList.valueOf(accent)
-            button.strokeWidth = dp(1)
-            button.strokeColor = ColorStateList.valueOf(outline)
+        for (button in listOfNotNull(followBtnTop, followBtnBig)) {
+            button.setImageResource(icon)
+            androidx.core.widget.ImageViewCompat.setImageTintList(button, ColorStateList.valueOf(tint))
+            button.contentDescription = label
+            button.isSelected = followed
+            button.isEnabled = !followBusy
+            button.visibility = View.VISIBLE
         }
     }
 

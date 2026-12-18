@@ -9,7 +9,7 @@
     </style>
 
     <!-- 播放页 API 27+：浅色导航栏底色必须配深色系统栏图标，否则三大金刚键不可见 -->
-    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Base">
+    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Player.Base">
         <item name="android:statusBarColor">?attr/colorSurface</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">?attr/colorSurface</item>

@@ -37,6 +37,9 @@ data class Playlist(
     val creatorId: Long = 0L,
     /** 专辑类型（专辑 / 精选集 / EP/Single / EP / Single），由歌手专辑接口返回 */
     val albumType: String = "",
+    val creatorName: String = "",
+    val description: String = "",
+    val dateMs: Long = 0L,
 )
 
 data class LyricLine(val time: Long, val text: String, val trans: String? = null, val roma: String? = null)
@@ -130,6 +133,9 @@ object Parser {
             trackCount = o.optInt("trackCount", o.optInt("trackNumber", 0)),
             subscribed = o.optBoolean("subscribed", o.optBoolean("sub", false)),
             creatorId = o.optJSONObject("creator")?.optLong("userId", 0) ?: 0L,
+            creatorName = o.optJSONObject("creator")?.optString("nickname").orEmpty(),
+            description = o.optString("description"),
+            dateMs = o.optLong("updateTime"),
         )
     }
 

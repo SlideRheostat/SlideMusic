@@ -52,6 +52,12 @@ class MiniProgressRing @JvmOverloads constructor(
     private var progress = 0f
     private var animator: ValueAnimator? = null
 
+    /** 当前进度弧颜色（过渡动画的环形端点色） */
+    val indicatorColor: Int get() = indicatorPaint.color
+
+    /** 当前轨道颜色（过渡动画的环形轨道色） */
+    val trackColor: Int get() = trackPaint.color
+
     /** [value] 取 0..1；[animated] 为 true 时在 500ms 回调间隔内线性补间，视觉上连续前进 */
     fun setProgress(value: Float, animated: Boolean = true) {
         val target = value.coerceIn(0f, 1f)

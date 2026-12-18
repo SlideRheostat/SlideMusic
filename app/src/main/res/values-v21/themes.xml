@@ -7,7 +7,7 @@
     </style>
 
     <!-- 播放页：系统栏取主题表面色 -->
-    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Base">
+    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Player.Base">
         <item name="android:statusBarColor">?attr/colorSurface</item>
         <item name="android:navigationBarColor">?attr/colorSurface</item>
     </style>

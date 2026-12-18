@@ -9,7 +9,7 @@
     </style>
 
     <!-- 播放页暗色模式 API 27+：深色导航栏配白色系统栏图标 -->
-    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Base">
+    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Player.Base">
         <item name="android:statusBarColor">?attr/colorSurface</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:navigationBarColor">?attr/colorSurface</item>

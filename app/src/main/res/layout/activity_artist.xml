@@ -61,14 +61,14 @@
                     android:textColor="?attr/colorOnSurfaceVariant" />
             </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
+            <ImageButton
                 android:id="@+id/btn_follow"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:layout_marginStart="8dp"
-                android:text="@string/follow"
-                android:visibility="invisible" />
+                android:background="@drawable/bg_circle_ripple"
+                android:visibility="invisible"
+                app:srcCompat="@drawable/ic_heart" />
         </LinearLayout>
 
         <!-- 竖屏：音乐库式分类切换（热门歌曲 / 所有专辑 / EP 和单曲） -->

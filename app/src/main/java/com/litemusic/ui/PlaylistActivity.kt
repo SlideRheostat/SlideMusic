@@ -6,9 +6,10 @@ import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.View
 import android.widget.ImageButton
+import android.widget.ImageView
+import com.litemusic.ImageLoader
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -24,7 +25,7 @@ import com.litemusic.player.PlayerService
 import com.litemusic.player.PlayerWidget
 
 /** 歌单/每日推荐/我喜欢的 通用歌曲列表页 */
-class PlaylistActivity : AppCompatActivity() {
+class PlaylistActivity : BaseActivity() {
 
     private var songs: List<Song> = emptyList()
     private lateinit var recycler: RecyclerView
@@ -72,7 +73,11 @@ class PlaylistActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_playlist)
+        val type = intent.getIntExtra(EXTRA_TYPE, 0)
+        this.type = type
+        val wideDetail = (type == 0 || type == 3) &&
+            resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        setContentView(if (wideDetail) R.layout.activity_playlist_wide else R.layout.activity_playlist)
 
         recycler = findViewById(R.id.recycler)
         loading = findViewById(R.id.progress)
@@ -81,11 +86,10 @@ class PlaylistActivity : AppCompatActivity() {
 
         mini = MiniPlayerController(this, findViewById(android.R.id.content))
 
-        val type = intent.getIntExtra(EXTRA_TYPE, 0)
-        this.type = type
         val name = intent.getStringExtra(EXTRA_NAME) ?: ""
         playlistId = intent.getLongExtra(EXTRA_ID, 0)
         titleView.text = name
+        setupDetailCollapse(titleView, subtitleView)
         recycler.layoutManager = LinearLayoutManager(this)
 
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
@@ -127,6 +131,7 @@ class PlaylistActivity : AppCompatActivity() {
                         album.subtitle?.takeIf { it.isNotEmpty() },
                         getString(R.string.track_count, list.size),
                     ).joinToString(" · ")
+                    bindDetailHeader()
                 }
             }
             else -> Api.playlistDetail(intent.getLongExtra(EXTRA_ID, 0)) { r ->
@@ -253,12 +258,41 @@ class PlaylistActivity : AppCompatActivity() {
     }
 
     /** 自建歌单：长按歌曲确认移除；「我喜欢的音乐」右侧显示时长而非红心 */
+    private fun bindDetailHeader() {
+        val cover = findViewById<ImageView>(R.id.detail_cover) ?: return
+        val info = detail
+        ImageLoader.load(cover, info?.cover ?: songs.firstOrNull()?.cover, 600)
+        val author = if (type == 3) info?.subtitle else info?.creatorName
+        val date = info?.dateMs?.takeIf { it > 0 }?.let {
+            android.text.format.DateFormat.getDateFormat(this).format(java.util.Date(it))
+        }
+        subtitleView.text = listOfNotNull(
+            author?.takeIf { it.isNotBlank() },
+            date,
+            getString(R.string.track_count, songs.size),
+        ).joinToString(" · ")
+        val description = findViewById<TextView>(R.id.detail_description)
+        val text = info?.description.orEmpty()
+        description.text = text
+        description.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+        description.setOnClickListener {
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle(titleView.text)
+                .setMessage(text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
+
     private fun bindAdapter() {
+        bindDetailHeader()
+        val wide = findViewById<View>(R.id.detail_cover) != null
         val likedPage = intent.getIntExtra(EXTRA_TYPE, 0) == 2
         recycler.adapter = SongAdapter(
             songs = songs,
             showLike = !likedPage,
             showDuration = likedPage,
+            detailRow = if (!wide) 0 else if (type == 3) R.layout.item_album_track else R.layout.item_playlist_track,
             onItemLongClick = when {
                 editable -> ({ song: Song ->
                     val pos = songs.indexOfFirst { it.id == song.id }

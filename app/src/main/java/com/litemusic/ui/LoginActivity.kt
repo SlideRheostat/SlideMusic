@@ -10,7 +10,6 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.textfield.TextInputEditText
@@ -24,7 +23,7 @@ import com.litemusic.ApiException
 import com.litemusic.R
 
 /** 登录：网易云 App 扫码登录 / 手机号 + 验证码登录 */
-class LoginActivity : AppCompatActivity() {
+class LoginActivity : BaseActivity() {
 
     private companion object {
         const val MODE_QR = 0

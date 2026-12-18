@@ -47,13 +47,15 @@
             android:paddingEnd="24dp"
             android:paddingBottom="24dp">
 
-            <ImageView
+            <com.google.android.material.imageview.ShapeableImageView
                 android:id="@+id/about_icon"
                 android:layout_width="96dp"
                 android:layout_height="96dp"
                 android:layout_gravity="center_horizontal"
                 android:contentDescription="@string/app_name"
-                android:src="@mipmap/ic_launcher" />
+                android:scaleType="fitCenter"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.Lite.Rounded16"
+                app:srcCompat="@drawable/ic_app_logo" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -77,28 +79,29 @@
                 android:id="@+id/about_status"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
+                android:layout_marginTop="12dp"
                 android:gravity="center"
                 android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
-                android:textColor="?attr/colorPrimary" />
+                android:textColor="?attr/colorPrimary"
+                android:visibility="gone" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_check_update"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="12dp"
                 android:text="@string/check_update" />
 
             <TextView
                 android:id="@+id/link_original"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="32dp"
+                android:layout_marginTop="6dp"
                 android:background="?attr/selectableItemBackground"
                 android:gravity="center"
-                android:paddingTop="12dp"
-                android:paddingBottom="12dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
                 android:text="@string/open_github_original"
                 android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
                 android:textColor="?attr/colorPrimary" />
@@ -109,8 +112,8 @@
                 android:layout_height="wrap_content"
                 android:background="?attr/selectableItemBackground"
                 android:gravity="center"
-                android:paddingTop="12dp"
-                android:paddingBottom="12dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
                 android:text="@string/open_github_mine"
                 android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
                 android:textColor="?attr/colorPrimary" />

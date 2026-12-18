@@ -24,7 +24,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : BaseActivity() {
 
     private companion object {
         /** 拖拽/点按切换时指示器的放大比例 */

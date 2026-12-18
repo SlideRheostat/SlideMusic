@@ -8,7 +8,7 @@
     </style>
 
     <!-- 播放页 API 23+：状态栏使用与页面完全一致的主表面色 + 深色图标 -->
-    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Base">
+    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Player.Base">
         <item name="android:statusBarColor">?attr/colorSurface</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">?attr/colorSurface</item>

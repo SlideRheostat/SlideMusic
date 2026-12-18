@@ -1,37 +1,44 @@
-﻿# 写在前面
-本人只是一个无能的高中生，近期沉迷vibe coding，想要一个小而美的移动端听歌软件，看到yesplaymusic开源（[https://github.com/qier222/YesPlayMusic](https://github.com/qier222/YesPlayMusic)）但是只有电脑端，遂让AI以它为参考，生成了手机应用，同时融入了自己对UI设计的喜好和理解。
+# 写在前面
+
+本人只是一个无能的高中生，近期沉迷vibe coding，想要一个小而美的移动端听歌软件，看到yesplaymusic开源（<https://github.com/qier222/YesPlayMusic>）但是只有电脑端，遂让AI以它为参考，生成了手机应用，同时融入了自己对UI设计的喜好和理解。
 本项目由 deepseek-V4.1-Flash 和 Qwen3.8-Flash 共同制作和编译，希望大家喜欢，也欢迎批评和指正。
+
 ### 与yesplaymusic不同之处
+
 - 本项目基于Kotlin实现，不依赖 WebView，
 - 本项目使用Material Design 3主题与动效，同时融入我自己的好恶，个人认为UI还算优雅
 - 目前适配了Android 4.4及以上的移动设备
 
 接下来看一下AI写的README.md吧
 
-# YesPlayMusic Mobile
+# SlideMusic
 
 一个基于 Kotlin + Material Design 3 的原生 Android 网易云音乐客户端。
 
-项目以 YesPlayMusic 的产品形态为参考，使用原生 Android 重新实现，不依赖 WebView。整体定位是**轻量、低依赖、兼容低版本设备**：`minSdk 19`，核心网络、图片加载、音频缓存、歌词渲染均为vibe coding实现。
+项目以 YesPlayMusic 的产品形态为参考，使用原生 Android 重新实现，不依赖 WebView。整体定位是是是轻量、低依赖、兼容低版本设备是是：`minSdk 19`，核心网络、图片加载、音频缓存、歌词渲染均为vibe coding实现。
 
 > 本项目仅用于学习与个人使用，与网易云音乐官方无关。接口可能随官方调整而失效，请勿用于商业用途。
 
----
+***
 
 ## 功能特性
 
 ### 音乐发现
+
 - 首页个性化推荐歌单
 - 歌单广场分页加载
-- 每日推荐歌曲
+- 每日推荐歌曲，首页卡片封面缓慢上下滚动
+- 私人 FM 推荐与「不再播放」使用与 YesPlayMusic-1.x 一致的接口
 - 搜索单曲、歌单、专辑、艺人
 - 搜索范围筛选：全站 / 我喜欢的音乐 / 收藏的歌单 / 收藏的专辑
-- 歌单详情、专辑详情、艺人主页
-- 艺人关注 / 取消关注（横竖屏统一的空心/实心状态按钮）
+- 歌单详情、专辑详情、艺人主页。横屏普通歌单和专辑采用可上滑收起的封面页头，封面、标题和操作按钮随滚动移入顶栏，下方显示分列曲目与红心
+- 艺人关注 / 取消关注（横竖屏统一的灰白色空心／实心爱心，横屏页头跟随滚动收起）
 - 艺人页分类：热门歌曲（12 首）、所有专辑、EP 和单曲；横屏头部滚动时头像缩小滑入顶栏
+- 多歌手选择弹窗：每位歌手前显示头像（打开弹窗时异步拉取，失败保留默认人像）
 - 歌单、专辑收藏 / 取消收藏
 
 ### 播放
+
 - 后台播放服务 + 前台通知
 - 顺序播放 / 单曲循环 / 随机播放
 - 上一首、下一首、进度拖动
@@ -44,23 +51,29 @@
 - 桌面 / 负一屏播放器小组件：圆角封面、歌名歌手、上一首/播放暂停/下一首/喜欢；卡片背景按封面取色生成圆角渐变（与私人 FM 同一算法）
 
 ### 歌词
+
 - LRC 解析，支持一行多时间标签
 - 中文翻译 / 日语罗马音转平假名注音（二选一显示）
 - 当前行高亮、自动滚动；高亮缩放 0.95→1.05，原文与译文同亮度，350ms 缓动与官方 `src/views/lyrics.vue` 对齐
-- 当前歌词行与播放进度条使用**歌曲封面主色**（随切歌更新，取不到时回落主题色），并按明暗模式自动提亮/压暗保证可读性；切换行时颜色渐变过渡，翻译/注音同步强调
+- 当前歌词行与播放进度条使用用用歌曲封面主色用用（随切歌更新，取不到时回落主题色），并按明暗模式自动提亮/压暗保证可读性；切换行时颜色渐变过渡，翻译/注音同步强调
 - 竖屏点封面切换歌词：歌词淡入、封面淡出，仅作者行收起（歌名保留），控制区收缩并平滑滑到屏幕底部，点击歌词空白处反向恢复；“译”按钮随动画淡入淡出
 - 竖屏切歌：新封面从屏幕右侧外左滑进入、旧封面同向滑出屏幕，上一首时整体反向；封面上左滑切下一首、右滑切上一首
 - 横屏切歌：封面绕右侧圆心旋转进入，全程完整显示，显示区域允许超出原封面范围；控制区始终在顶层
 - 横屏时封面、歌词、控制同屏显示
 
 ### 账号
+
 - 网易云 App 扫码登录
 - 反向扫码授权：已登录设备扫描其它设备上的登录二维码，为对方授权登录（对照官方 `login/qrcode/server/login`，type=1）
 - 手机号 + 短信验证码登录（国家/地区代码、60 秒倒计时，与扫码登录可切换）
 - 登录态、Cookie、用户资料持久化
 - 红心歌曲同步
+- 设置页账号卡的「账号设置」入口：集中提供登录设备、VIP充值和退出登录；退出前二次确认，退出后设置页自动收起账号卡
+- 登录设备：读取 `safecenter/vip/device/list`，显示设备类型/名称与最近登录时间；确认下线后调用 `safecenter/vip/device/remove`，仅在 `data.ret == true` 时移除列表项
+- VIP充值：展示黑胶VIP与黑胶SVIP两档并跳转网易云音乐官方购买页；黑胶VIP链接可预设档位，黑胶SVIP按官方页面提示切档；返回本页后刷新会员等级与到期时间。本应用不代收款项、不收集支付信息
 
 ### 外观与交互
+
 - Material Design 3 主题与动效
 - 自定义主题色由 `ThemeInjector` 全局自动注入：XML 控件与动态 `addView` 的控件在挂接时自动着色，新控件无需手动调用
 - 跟随系统 / 浅色 / 深色模式
@@ -78,31 +91,34 @@
 - 播放页歌名/歌手名过长时可左右滑动查看，不再省略号截断
 
 ### 设置
+
 - 外观模式
 - 音质：标准 128Kbps / 高 320Kbps / 无损 FLAC（切换后从下一首歌曲生效）
 - 歌词字号
+- 魅族状态栏歌词（仅在支持该能力的 Flyme 设备上显示开关，默认关闭）。设置项左侧显示歌词图标，系统状态栏歌词左侧显示动态播放图标。
 - 歌曲缓存上限（仅统计音频缓存，不含图片缓存）
 - 清除歌曲缓存（正在播放的歌曲会保留）
+- 登录后账号卡右侧为「账号设置」按钮（不再在设置页直接放退出登录）；横屏下设置项以卡片形式按内容宽度排列，整行排满后自动换行；账号卡整行置顶
 
----
+***
 
 ## 技术栈
 
-| 类型 | 方案 |
-|---|---|
-| 语言 | Kotlin |
-| 构建 | Gradle Kotlin DSL + Android Gradle Plugin 9.4.1 |
-| 最低版本 | Android 4.4（API 19） |
-| 目标版本 | Android 14（API 34） |
-| 编译版本 | Android 16（API 36） |
-| UI | XML 布局 + Material Components 1.12 |
-| 主题 | Material Design 3（DayNight） |
-| 网络 | `HttpURLConnection` + `org.json` |
-| 播放 | `MediaPlayer` + `MediaSession` + `AudioManager` |
-| 图片 | 自研 `ImageLoader`（内存 LruCache + 磁盘缓存） |
-| 音频缓存 | 自研 `AudioCache`（磁盘 LRU） |
-| 持久化 | `SharedPreferences` |
-| 二维码 | ZXing Core |
+| 类型   | 方案                                              |
+| ---- | ----------------------------------------------- |
+| 语言   | Kotlin                                          |
+| 构建   | Gradle Kotlin DSL + Android Gradle Plugin 9.4.1 |
+| 最低版本 | Android 4.4（API 19）                             |
+| 目标版本 | Android 14（API 34）                              |
+| 编译版本 | Android 16（API 36）                              |
+| UI   | XML 布局 + Material Components 1.12               |
+| 主题   | Material Design 3（DayNight）                     |
+| 网络   | `HttpURLConnection` + `org.json`                |
+| 播放   | `MediaPlayer` + `MediaSession` + `AudioManager` |
+| 图片   | 自研 `ImageLoader`（内存 LruCache + 磁盘缓存）            |
+| 音频缓存 | 自研 `AudioCache`（磁盘 LRU）                         |
+| 持久化  | `SharedPreferences`                             |
+| 二维码  | ZXing Core                                      |
 
 主要依赖：
 
@@ -118,124 +134,26 @@ com.google.zxing:core:3.5.3
 
 依赖版本为兼容 `minSdk 19` 特意选择，未使用 OkHttp、Retrofit、Glide、Coil、Room、Coroutines 或依赖注入框架。
 
----
+***
 
-## 项目结构
+## 网络通道
 
-```text
-YesPlayMusic-Android/
-├── app/
-│   ├── build.gradle.kts
-│   └── src/main/
-│       ├── AndroidManifest.xml
-│       ├── java/com/litemusic/
-│       │   ├── App.kt                 应用入口与主题初始化
-│       │   ├── Api.kt                 业务接口门面
-│       │   ├── ApiClient.kt           网络传输、多通道与 Cookie 会话
-│       │   ├── Eapi.kt                 eapi 加密
-│       │   ├── Weapi.kt                weapi 加密
-│       │   ├── Prefs.kt               登录态与设置持久化
-│       │   ├── Models.kt              Song / Playlist / LyricLine / Parser
-│       │   ├── AudioCache.kt          音频磁盘缓存
-│       │   ├── ImageLoader.kt         图片内存 + 磁盘缓存
-│       │   ├── LrcParser.kt           LRC 歌词解析
-│       │   ├── Kana.kt                罗马音转平假名
-│       │   ├── player/
-│       │   │   ├── PlayerService.kt   播放服务、队列、通知、媒体会话
-│       │   │   ├── PlayerWidget.kt     桌面小组件 RemoteViews 渲染
-│       │   │   ├── PlayerWidgetProvider.kt 小组件广播与刷新
-│       │   │   ├── PlayerCompat21.kt  API 21+ 专属实现隔离
-│       │   │   ├── PlayerCompat26.kt  API 26+ 通知渠道/前台服务隔离
-│       │   │   ├── PlayerCompat29.kt  API 29+ 前台服务类型隔离
-│       │   │   └── MediaButtonReceiver.kt  API 19/20 媒体按键转发
-│       │   └── ui/
-│       │       ├── MainActivity.kt
-│       │       ├── HomeFragment.kt
-│       │       ├── SearchFragment.kt
-│       │       ├── MineFragment.kt
-│       │       ├── PlayerActivity.kt
-│       │       ├── PlayerContentLayout.kt 竖屏封面/控制区垂直居中
-│       │       ├── PlaylistActivity.kt
-│       │       ├── ArtistActivity.kt
-│       │       ├── LoginActivity.kt
-│       │       ├── SettingsActivity.kt
-│       │       ├── CachedSongsActivity.kt
-│       │       ├── HistoryActivity.kt
-│       │       ├── AboutActivity.kt
-│       │       ├── SongAdapter.kt
-│       │       ├── LikedStore.kt
-│       │       ├── MiniPlayerController.kt
-│       │       ├── ThemeAccent.kt      运行时主题色着色
-│       │       ├── TabStrip.kt         分类条指示器的纯计算
-│       │       ├── MiniProgressRing.kt
-│       │       └── CenteredRippleLayout.kt
-│       └── res/
-│           ├── layout/                竖屏布局
-│           ├── layout-land/           横屏布局
-│           ├── xml/player_widget_info.xml 小组件声明
-│           ├── values/                M3 浅色主题
-│           ├── values-night/          M3 深色主题
-│           ├── drawable/
-│           └── anim/
-├── build.gradle.kts
-├── settings.gradle.kts
-├── gradle.properties
-└── README.md
-```
+| 通道       | 用途                          |
+| -------- | --------------------------- |
+| eapi     | 常规业务接口、搜索、播放地址、部分写操作        |
+| weapi    | 手机号登录、匿名注册、关注艺人、收藏/歌单写操作与回退 |
+| linuxapi | 敏感写操作的最终兜底                  |
 
----
+`ApiClient` 统一处理加密、Cookie、登录态、风控错误与会话恢复；weapi 的 RSA 使用官方同款款款无填充款款模式。
 
-## 架构说明
-
-项目采用轻量分层结构，没有引入额外架构框架：
-
-```text
-UI 层
-  Activity / Fragment / RecyclerView Adapter / 自定义 View
-        │
-        ├── 业务接口 ──── Api.kt ──── ApiClient.kt ──── Eapi / Weapi / linuxapi
-        │                                      │
-        │                                      └── Parser ──── Song / Playlist
-        │
-        └── 播放控制 ──── PlayerService ──── MediaPlayer / MediaSession
-                              │
-                              ├── AudioCache
-                              └── ImageLoader
-持久化
-  Prefs（SharedPreferences）
-```
-
-### 网络通道
-
-| 通道 | 用途 |
-|---|---|
-| eapi | 常规业务接口、搜索、播放地址、部分写操作 |
-| weapi | 手机号登录、匿名注册、关注艺人、收藏/歌单写操作与回退 |
-| linuxapi | 敏感写操作的最终兜底 |
-
-`ApiClient` 统一处理加密、Cookie、登录态、风控错误与会话恢复；weapi 的 RSA 使用官方同款**无填充**模式。
-
-### 播放数据流
-
-```text
-用户点击歌曲
-  → PlayerService.play()
-  → 建立队列与当前索引
-  → 命中 AudioCache 则本地播放
-  → 否则 Api.songUrl() 获取地址
-  → AudioCache.fetch() 下载到磁盘
-  → MediaPlayer 播放
-  → Listener 回调 UI / 更新通知与 MediaSession
-```
-
-### 缓存策略
+## 缓存策略
 
 - 音频：`filesDir/audio`（不用系统会自动回收的 `cacheDir`），文件名为 `歌曲ID-音质.aud`，按体积上限 LRU 淘汰；单曲体积大于上限时保留当前播放文件，缓存可临时超出上限一首歌；升级后自动迁移旧目录缓存
 - 图片内存：`LruCache`，约为最大堆的 1/8
 - 图片磁盘：`cacheDir/images`，键为 URL 的 MD5，上限 96MB
 - 歌词：内存 LRU，最多 50 首
 
----
+***
 
 ## 构建
 
@@ -270,12 +188,12 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ### 版本信息
 
-- `versionName`: 3.8.34
-- `versionCode`: 176
+- `versionName`: 3.9.14
+- `versionCode`: 209
 - `applicationId`: `com.yesplaymusic.mobile`
 - 源码 namespace: `com.litemusic`
 
----
+***
 
 ## 使用说明
 
@@ -286,7 +204,7 @@ app/build/outputs/apk/debug/app-debug.apk
 
 未登录状态下仍可浏览推荐内容与搜索，但 VIP / 付费歌曲可能无法播放。
 
----
+***
 
 ## 已知限制
 
@@ -296,10 +214,8 @@ app/build/outputs/apk/debug/app-debug.apk
 - 仓库不提交 APK 与构建产物，APK 建议通过 GitHub Releases 分发。
 - `minSdk 19` 限制了部分依赖版本与系统媒体 API 的使用，相关兼容逻辑集中在 `PlayerCompat21/26/29` 与 `MediaButtonReceiver`；API 19/20 无系统 MediaSession，锁屏媒体面板不可用，但通知栏三键与耳机按键仍可控制播放。
 
----
+***
 
 ## 免责声明
 
 本项目为个人学习项目，与网易云音乐官方无任何关联。项目不提供音乐内容，所有内容版权归原权利方所有。请遵守相关服务条款与版权规定。
-
-

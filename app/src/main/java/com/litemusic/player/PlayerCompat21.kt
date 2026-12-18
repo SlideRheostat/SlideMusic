@@ -18,7 +18,7 @@ import com.litemusic.R
 object PlayerCompat21 {
 
     fun createSession(svc: PlayerService): Any {
-        val ms = MediaSession(svc, "YesPlayMusic")
+        val ms = MediaSession(svc, "SlideMusic")
         ms.setCallback(object : MediaSession.Callback() {
             override fun onPlay() = svc.compatPlay()
             override fun onPause() = svc.compatPause()
@@ -97,7 +97,7 @@ object PlayerCompat21 {
                     .setMediaSession(ms?.sessionToken)
                     .setShowActionsInCompactView(0, 1, 2)
             )
-        b.setContentTitle(song?.name ?: "YesPlayMusic")
+        b.setContentTitle(song?.name ?: "SlideMusic")
             .setContentText(song?.let { "${it.artists} - ${it.album}" } ?: svc.getString(R.string.notification_open_tip))
         addActions(svc, b)
         return b.build()

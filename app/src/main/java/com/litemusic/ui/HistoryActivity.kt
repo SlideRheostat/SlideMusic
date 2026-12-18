@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
@@ -16,7 +15,7 @@ import com.litemusic.Song
 import com.litemusic.player.PlayerService
 
 /** 历史记录：本地保存的最近 50 首不重复歌曲 */
-class HistoryActivity : AppCompatActivity() {
+class HistoryActivity : BaseActivity() {
 
     companion object {
         fun launch(ctx: Context): Intent = Intent(ctx, HistoryActivity::class.java)

@@ -7,7 +7,6 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
@@ -24,7 +23,7 @@ import java.util.Locale
  * 老版本的缓存文件没有元数据，打开页面时按 id 补查一次歌曲信息并写回；
  * 补查失败时用占位信息展示，但仍可播放本地文件。
  */
-class CachedSongsActivity : AppCompatActivity() {
+class CachedSongsActivity : BaseActivity() {
 
     companion object {
         fun launch(ctx: Context): Intent = Intent(ctx, CachedSongsActivity::class.java)

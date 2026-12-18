@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">YesPlayMusic</string>
+    <string name="app_name">SlideMusic</string>
 
     <string name="tab_home">首页</string>
     <string name="tab_search">搜索</string>
@@ -52,17 +52,28 @@
 
     <!-- 扫码登录：已登录设备扫描未登录设备上的二维码，为对方授权登录 -->
     <string name="scan_login">扫码登录</string>
-    <string name="scan_tip">对准「未登录设备」上显示的登录二维码拍照，为它授权登录</string>
+    <string name="scan_tip">把二维码放在取景框中央、尽量占满画面并保持稳定后再拍</string>
+    <string name="scan_preview_tip">把二维码对准取景框，识别到后会自动进入确认</string>
+    <string name="scan_debug_info">预览 %1$d×%2$d · 已处理 %3$d 帧</string>
+    <string name="scan_photo">拍照识别</string>
+    <string name="scan_pick_image">从相册上传</string>
+    <string name="scan_pick_tip">从相册选一张带二维码的图片，识别到后会自动进入确认</string>
+    <string name="scan_pick_cancelled">未选择图片</string>
+    <string name="scan_permission_denied">没有相机权限，无法取景扫码；可改用「拍照识别」或在系统设置里授权</string>
     <string name="scan_need_login">请先在本机登录，再用本机扫描对方设备上的登录二维码</string>
     <string name="scan_processing">正在识别并确认登录…</string>
     <string name="scan_confirm_success">已确认登录，对方设备将自动完成登录</string>
     <string name="scan_confirm_failed">确认失败（%1$s），请确认二维码未过期后重试</string>
-    <string name="scan_decode_failed">未识别到二维码，请重新拍摄</string>
+    <string name="scan_decode_failed">没识别到二维码：靠近一些让二维码占满画面，拿稳后再拍一次</string>
     <string name="scan_invalid_code">二维码不是可用的登录码</string>
     <string name="scan_camera_missing">未找到可用的相机应用</string>
     <string name="scan_capture_cancelled">已取消拍摄</string>
     <string name="scan_expired">二维码已过期，请对方刷新后重新扫描</string>
     <string name="scan_failed">操作失败：%1$s</string>
+    <string name="scan_failed_code">操作失败：%1$s（错误码 %2$s）</string>
+    <string name="scan_risk_blocked">官方风控拦下了本次授权（%1$s）。可以稍后重试；着急登录的话，让对方设备改用手机号验证码登录。</string>
+    <string name="scan_verify_required">账号触发了官方二次安全校验（%1$s），换请求通道也过不去。建议稍后再试；也可以直接用官方客户端扫码授权，或在对方设备改用手机号验证码登录。</string>
+    <string name="scan_verify_wait">刚触发过官方安全校验，建议等待约 %1$s 分钟再试，连续重试会让风控升级；着急登录可在对方设备用手机号验证码登录。</string>
     <string name="scan_retry">重新扫描</string>
     <string name="scan_wait_confirm">已识别到登录二维码，请在本机确认后完成授权</string>
     <string name="scan_auth_title">登录确认</string>
@@ -89,6 +100,59 @@
     <string name="theme_dark">深色</string>
 
     <string name="settings">设置</string>
+    <string name="cancel">取消</string>
+    <string name="account_settings">账号设置</string>
+    <string name="account_section">账号与会员</string>
+    <string name="login_devices">登录设备</string>
+    <string name="vip_recharge">VIP充值</string>
+    <string name="vip_red_name">黑胶VIP</string>
+    <string name="vip_svip_name">黑胶SVIP</string>
+    <string name="vip_music_package">音乐包</string>
+    <string name="vip_not_open">未开通黑胶会员</string>
+    <string name="logout_confirm_title">退出登录</string>
+    <string name="logout_confirm_message">退出后需重新登录才能同步红心歌曲、歌单和会员信息。是否继续？</string>
+    <string name="logout_done">已退出登录</string>
+    <string name="logout_working">正在退出…</string>
+    <string name="login_expired">登录状态已失效，请重新登录</string>
+
+    <!-- 账号设置 · 登录设备 -->
+    <string name="devices_refresh">刷新</string>
+    <string name="devices_loading">正在加载登录设备…</string>
+    <string name="devices_empty_title">暂无登录设备</string>
+    <string name="devices_empty_detail">当前账号还没有可管理的登录设备</string>
+    <string name="devices_error_title">加载失败</string>
+    <string name="devices_retry">重新加载</string>
+    <string name="devices_refresh_failed">刷新失败：%1$s</string>
+    <string name="devices_unknown">未知设备</string>
+    <string name="device_last_login">最近登录：%1$s</string>
+    <string name="device_last_login_unknown">最近登录时间未知</string>
+    <string name="device_remove">下线</string>
+    <string name="device_removing">下线中…</string>
+    <string name="device_remove_confirm_title">下线设备</string>
+    <string name="device_remove_confirm_message">确定下线「%1$s」吗？该设备将退出当前账号。</string>
+    <string name="device_remove_success">已下线「%1$s」</string>
+    <string name="device_remove_failed">下线失败：%1$s</string>
+    <string name="device_remove_missing_id">该设备记录缺少标识，暂时无法下线</string>
+    <string name="devices_note">下线后，该设备再次使用此账号需要重新登录。</string>
+
+    <!-- 账号设置 · VIP充值（展示并跳转网易云音乐官方购买页） -->
+    <string name="vip_status_label">当前会员</string>
+    <string name="vip_status_expire">有效期至 %1$s</string>
+    <string name="vip_status_loading">正在同步会员状态…</string>
+    <string name="vip_status_active">会员权益生效中</string>
+    <string name="vip_status_none_hint">开通黑胶 VIP 或黑胶 SVIP 后可享受对应会员权益。</string>
+    <string name="vip_status_cached_hint">未能刷新会员状态，可前往官方购买页查看最新权益。</string>
+    <string name="vip_status_music_package_hint">当前账号开通了音乐包；黑胶 VIP 与音乐包相互独立。</string>
+    <string name="vip_choose_title">选择会员档位</string>
+    <string name="vip_red_desc">畅享会员曲库、无损音质等黑胶 VIP 权益。</string>
+    <string name="vip_svip_desc">包含黑胶 VIP 权益，并享有杜比全景声等黑胶 SVIP 专属权益。</string>
+    <string name="vip_buy_official">前往官方购买</string>
+    <string name="vip_svip_tab_tip">官方页面暂不支持直达 SVIP 档位，打开后请在顶部档位条选择「黑胶SVIP」。</string>
+    <string name="vip_svip_dialog_title">购买黑胶SVIP</string>
+    <string name="vip_svip_dialog_message">将打开网易云音乐官方购买页。官方页面暂不支持通过链接直接选中黑胶SVIP，请在页面顶部将档位条滑到「黑胶SVIP」并选中后再支付。</string>
+    <string name="vip_svip_dialog_confirm">去官方页面</string>
+    <string name="vip_purchase_note">充值将在网易云音乐官方购买页完成。请在官方页面登录同一网易云账号并支付，价格、支付与到账结果以官方页面为准；SlideMusic 不代收款项，也不会自动续费。返回本页后会重新同步会员状态。</string>
+    <string name="vip_open_failed">未找到可打开官方购买页的浏览器</string>
     <string name="theme_color">自定义主题色</string>
     <string name="theme_color_hint">输入十六进制颜色，如 #B3261E</string>
     <string name="theme_color_invalid">颜色格式不正确</string>
@@ -135,7 +199,7 @@
     <string name="lyric_size_quick">快捷字号</string>
     <string name="lyric_size_invalid">请输入 10–40 之间的字号</string>
     <string name="about">关于</string>
-    <string name="app_name_full">YesPlayMusic Mobile</string>
+    <string name="app_name_full">SlideMusic</string>
     <string name="check_update">检查更新</string>
     <string name="checking_update">正在检查更新…</string>
     <string name="update_latest">已是最新版本</string>
@@ -217,7 +281,7 @@
     <string name="notif_pause">暂停</string>
 
     <!-- 桌面/负一屏播放器小组件 -->
-    <string name="widget_name">YesPlayMusic 播放器</string>
+    <string name="widget_name">SlideMusic 播放器</string>
     <string name="widget_description">显示当前歌曲并控制播放</string>
     <string name="widget_tap_hint">点击打开播放页</string>
     <string name="widget_prev">上一首</string>
@@ -240,4 +304,5 @@
     <string name="login_success">登录成功</string>
     <string name="login_failed">登录失败</string>
 
+    <string name="flyme_status_bar_lyrics">魅族状态栏歌词</string>
 </resources>

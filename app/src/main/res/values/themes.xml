@@ -71,6 +71,12 @@
         <item name="cornerSize">50%</item>
     </style>
 
+    <!-- 播放页窗口透明：页面自带全屏背景层，背景可与下方页面交叉淡入淡出（不再整窗突变） -->
+    <style name="Theme.LiteMusic.Player.Base" parent="Theme.LiteMusic.Base">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+
     <!-- 播放页：跟随深浅色模式（DayNight），21+ 系统栏取主题表面色 -->
-    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Base" />
+    <style name="Theme.LiteMusic.Player" parent="Theme.LiteMusic.Player.Base" />
 </resources>

@@ -9,20 +9,20 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
-import com.litemusic.Api
 import com.litemusic.App
 import com.litemusic.AudioCache
 import com.litemusic.ImageLoader
 import com.litemusic.Prefs
 import com.litemusic.R
+import com.litemusic.player.FlymeTicker
 import com.litemusic.player.PlayerService
+import com.litemusic.vipLabelRes
 import java.util.Locale
 
 /** 设置页：账号、深色模式、音质、缓存歌曲上限、已缓存歌曲、播放页防熄屏 */
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : BaseActivity() {
 
     private companion object {
         /** 默认主题色（“恢复默认”即写入该值） */
@@ -62,6 +62,18 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<View>(R.id.row_clear_cache).setOnClickListener { confirmClearCache() }
 
+        val flymeRow = findViewById<View>(R.id.row_flyme_lyrics)
+        flymeRow.visibility = if (FlymeTicker.supported) View.VISIBLE else View.GONE
+        // 横屏卡片流里设置项被包在卡片中：行隐藏时整张卡片一起隐藏，避免留下空卡片
+        findViewById<View>(R.id.card_flyme_lyrics)?.visibility = flymeRow.visibility
+        val flymeSwitch = findViewById<MaterialSwitch>(R.id.switch_flyme_lyrics)
+        flymeSwitch.isChecked = Prefs.flymeStatusBarLyrics
+        flymeSwitch.setOnCheckedChangeListener { _, checked ->
+            Prefs.flymeStatusBarLyrics = checked
+            PlayerService.instance?.refreshFlymeLyrics()
+        }
+        flymeRow.setOnClickListener { flymeSwitch.toggle() }
+
         val keepSwitch = findViewById<MaterialSwitch>(R.id.switch_keep_screen)
         keepSwitch.isChecked = Prefs.keepScreenOn
         findViewById<View>(R.id.row_keep_screen).setOnClickListener {
@@ -74,6 +86,8 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<View>(R.id.row_fullscreen).setOnClickListener {
             Prefs.playerFullscreen = !Prefs.playerFullscreen
             fullscreenSwitch.isChecked = Prefs.playerFullscreen
+            // 横屏时立即生效（竖屏无状态栏变化，等旋转后由 BaseActivity 处理）
+            applyFullscreenMode()
         }
 
         findViewById<View>(R.id.row_about).setOnClickListener {
@@ -155,6 +169,8 @@ class SettingsActivity : AppCompatActivity() {
         super.onResume()
         // 播放过程中缓存会增长，返回设置页时刷新一次统计
         refreshCachedSummary()
+        // 账号设置页可能完成了退出登录或刷新了会员等级，回到设置页时同步账号卡状态。
+        bindAccount()
     }
 
     /** 账号卡：登录后从“我的”页移入设置页顶部；未登录时保持“我的”页的登录引导 */
@@ -168,12 +184,16 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.account_nickname).text =
             Prefs.nickname.ifEmpty { getString(R.string.user_default) }
         findViewById<TextView>(R.id.account_sub).text =
-            getString(if (Prefs.vipType > 0) R.string.vip_member else R.string.logged_in)
-        ImageLoader.load(findViewById<ImageView>(R.id.account_avatar), Prefs.avatar, 160)
-        findViewById<View>(R.id.btn_logout).setOnClickListener {
-            Api.logout {
-                card.visibility = View.GONE
-            }
+            getString(vipLabelRes(Prefs.vipType))
+        val avatar = findViewById<ImageView>(R.id.account_avatar)
+        if (Prefs.avatar.isBlank()) {
+            // ImageLoader 对空地址会清空图片；没有头像时保留布局里的默认人像占位。
+            avatar.setImageResource(R.drawable.ic_person)
+        } else {
+            ImageLoader.load(avatar, Prefs.avatar, 160)
+        }
+        findViewById<View>(R.id.btn_account_settings).setOnClickListener {
+            startActivity(android.content.Intent(this, AccountSettingsActivity::class.java))
         }
     }
 

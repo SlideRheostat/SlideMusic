@@ -10,10 +10,10 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.litemusic.R
@@ -26,7 +26,7 @@ import java.util.concurrent.Executors
  * 关于页：应用图标、名称、版本、原项目与当前项目 GitHub 地址、检查更新。
  * 更新源：GitHub Releases 的 latest。
  */
-class AboutActivity : AppCompatActivity() {
+class AboutActivity : BaseActivity() {
 
     companion object {
         private const val RELEASES_API =
@@ -72,8 +72,14 @@ class AboutActivity : AppCompatActivity() {
         }
     }
 
+    /** 更新提示：有内容时才占位显示，平时隐藏，让「检查更新」紧贴版本号 */
+    private fun showStatus(message: CharSequence) {
+        status.text = message
+        status.visibility = View.VISIBLE
+    }
+
     private fun checkUpdate() {
-        status.text = getString(R.string.checking_update)
+        showStatus(getString(R.string.checking_update))
         checkBtn.isEnabled = false
         executor.execute {
             val result = runCatching { fetchLatest() }
@@ -82,7 +88,7 @@ class AboutActivity : AppCompatActivity() {
                 checkBtn.isEnabled = true
                 result.onSuccess { handleLatest(it) }
                     .onFailure {
-                        status.text = getString(R.string.update_check_failed)
+                        showStatus(getString(R.string.update_check_failed))
                     }
             }
         }
@@ -110,13 +116,13 @@ class AboutActivity : AppCompatActivity() {
     private fun handleLatest(json: JSONObject) {
         val tag = json.optString("tag_name").ifEmpty { json.optString("name") }
         if (tag.isEmpty() || !isNewer(tag, localVersion)) {
-            status.text = getString(R.string.update_latest)
+            showStatus(getString(R.string.update_latest))
             return
         }
-        status.text = getString(R.string.update_found, tag)
+        showStatus(getString(R.string.update_found, tag))
         val assetUrl = findApkAsset(json)
         if (assetUrl == null) {
-            status.text = getString(R.string.update_download_failed)
+            showStatus(getString(R.string.update_download_failed))
             return
         }
         startDownload(assetUrl)
@@ -138,19 +144,19 @@ class AboutActivity : AppCompatActivity() {
         try {
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val request = DownloadManager.Request(Uri.parse(url))
-                .setTitle("YesPlayMusic 更新")
+                .setTitle("SlideMusic 更新")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(
                     DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
                 )
                 .setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS, "YesPlayMusic-latest.apk"
+                    Environment.DIRECTORY_DOWNLOADS, "SlideMusic-latest.apk"
                 )
             downloadId = dm.enqueue(request)
             registerReceiver()
-            status.text = getString(R.string.update_download_started)
+            showStatus(getString(R.string.update_download_started))
         } catch (e: Exception) {
-            status.text = getString(R.string.update_download_failed)
+            showStatus(getString(R.string.update_download_failed))
         }
     }
 
@@ -186,7 +192,7 @@ class AboutActivity : AppCompatActivity() {
             }
             startActivity(intent)
         } catch (e: Exception) {
-            status.text = getString(R.string.update_download_failed)
+            showStatus(getString(R.string.update_download_failed))
         }
     }
 
