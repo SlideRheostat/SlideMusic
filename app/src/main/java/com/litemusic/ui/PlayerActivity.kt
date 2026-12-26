@@ -230,6 +230,35 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         return (rootLoc[0] + root.width - left).toFloat().coerceAtLeast(0f)
     }
 
+    /**
+     * 横屏左列垂直居中校正。
+     *
+     * 封面区域原本用 weight 占满剩余高度、封面在其中居中，导致顶部余量
+     * （padding + 封面区域剩余空间的一半）与控制区底部余量（padding）不相等。
+     * 首次布局后把封面区域固定为实际封面尺寸（取列宽与可用高度较小者，
+     * 矮屏仍自适应缩小封面），并去掉 weight，让整列（封面+歌名+进度+控制区）
+     * 由 gravity 垂直居中，上下距离因此严格相等。
+     */
+    private fun centerLandscapeCoverColumn() {
+        val col = playerBottom as? LinearLayout ?: return
+        val coverArea = col.getChildAt(0) ?: return
+        if (coverArea.width <= 0 || col.height <= 0) return
+        var others = 0
+        for (i in 1 until col.childCount) {
+            val c = col.getChildAt(i)
+            val lp = c.layoutParams as? LinearLayout.LayoutParams ?: continue
+            others += c.height + lp.topMargin + lp.bottomMargin
+        }
+        val avail = col.height - col.paddingTop - col.paddingBottom - others
+        val target = minOf(coverArea.width, avail)
+        if (target <= 0) return
+        val lp = coverArea.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (lp.weight <= 0f && lp.height == target) return
+        lp.weight = 0f
+        lp.height = target
+        coverArea.requestLayout()
+    }
+
     /** 迷你播放器里也有的元素（封面/歌名/歌手/上一首/播放/下一首/进度） */
     private fun sharedViews(): List<View> = listOf(
         cover, songName, songArtist,
@@ -480,6 +509,9 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 playerBottom.translationZ = 1f
             }
+            // 首次布局稳定后把左列整体垂直居中，使封面顶部与屏幕顶部的距离
+            // 和控制区底部与屏幕底部的距离相等（见 centerLandscapeCoverColumn）
+            playerBottom.doOnNextLayout { centerLandscapeCoverColumn() }
         }
         // 作者行收起时按高度裁剪，避免文字溢出到进度条区域
         artistScroll.clipChildren = true

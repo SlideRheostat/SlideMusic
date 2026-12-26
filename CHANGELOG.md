@@ -2,6 +2,18 @@
 
 本文件记录 LiteMusic Android 从 3.1.5 起的全部功能变更与问题修复。
 
+## 3.9.28
+
+### 修改
+- 横屏播放页上下留白对称：封面顶部到屏幕顶部的距离与底部播放键底部到屏幕底部的距离相等。左列上下 padding 改为对称 12dp 并增加 `gravity="center_vertical"`；首次布局后 `PlayerActivity.centerLandscapeCoverColumn` 将封面区域由 weight 占满剩余高度改为固定尺寸（列宽与可用高度取小，矮屏仍自适应缩小封面），整列（封面+歌名歌手+进度+控制区）垂直居中，上下边距严格相等。
+
+### 验证
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`、`:app:assembleDebug` 通过；`YesPlayMusic-v3.9.28-debug.apk` 已输出到 `SlideMusic-Android/` 根目录。
+- `:app:assembleRelease` 被 3 个**既有** lint 错误（`MissingDefaultResource`：`activity_playlist_wide` / `item_album_track` / `item_playlist_track` 仅存在于 `layout-land`、缺基础声明）阻塞，与本次改动无关，未产出 release 包。
+
+### 版本
+- 版本号升至 3.9.28，`versionCode` 为 223。
+
 ## 3.9.27
 
 ### 修复

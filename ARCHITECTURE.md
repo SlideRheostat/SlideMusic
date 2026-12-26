@@ -3,7 +3,7 @@
 > 本文基于对 `SlideMusic-Android` 全量源码（Kotlin 56 个文件、约 1.6 万行 + XML 资源）的静态阅读整理。
 > 目标：说明工程结构、分层、核心模块职责、调用与数据流、关键实现意图、编码约定。
 >
-> 版本基线：`versionName 3.9.27` / `versionCode 222`（`app/build.gradle.kts`）
+> 版本基线：`versionName 3.9.28` / `versionCode 223`（`app/build.gradle.kts`）
 > 阅读时间点：源码目录 `SlideMusic-Android/`（与同仓库的 1.x / 3.x / web 版本相互独立）
 
 ***
@@ -43,7 +43,7 @@
 | `minSdk`                            | 19                                                   | Android 4.4                                     |
 | `targetSdk`                         | 34                                                   | Android 14                                      |
 | `compileSdk`                        | 36                                                   | Android 16                                      |
-| `versionCode / versionName`         | 222 / 3.9.27                                         | Android 安装用版本号 / 对用户展示的版本号                                |
+| `versionCode / versionName`         | 223 / 3.9.28                                         | Android 安装用版本号 / 对用户展示的版本号                                |
 | Java                                | 1.8                                                  | 兼容旧工具链                                          |
 | Kotlin 插件                           | **未显式声明**                                            | 由 AGP 9.x 内置 Kotlin 支持提供                        |
 | `vectorDrawables.useSupportLibrary` | true                                                 | API 19/20 无原生 VectorDrawable，改由 AppCompat 运行时解析 |
@@ -544,7 +544,7 @@ Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取�
 5. **进度条**：透明触摸层 `seek_touch` 实时预览（拖动时 `userSeeking=true` 阻止回调覆盖），松手 `seekTo()`；平时用 500ms `ValueAnimator` 线性补间，避免"一节一节"。
 6. **翻译/注音**：`Prefs.auxMode`（0/1/2）；非日语歌点"译"直接开关中文翻译，日语歌弹三选一（不显示/中文/平假名）。
 7. **其他**：长按封面下载封面（API 29+ 走 MediaStore，低版本走 `WRITE_EXTERNAL_STORAGE`）；加号加入自建歌单（可先新建）；播放列表弹层（`queueWindow(1, 8)`）；模式切换；红心。
-8. **横屏布局**：`layout-land/activity_player.xml` 为三列——左列（封面、歌名歌手、进度、控制）、中列歌词、右列 56dp 竖向侧边栏 `player_rail`（无背景底色，放返回、翻译、播放列表、添加到歌单，不再占用顶部横向一行）；歌名与歌手按封面中轴线居中。进度条两侧时间文案由 `pinTimeLabelWidth()` 按「000:00」测量定宽并分别右/左对齐，进度条起点不再随数字位数移动。从迷你播放器进入时侧边栏与歌词列各自从屏幕右侧外滑入（`slideInViews` / `offRightDistance`），退场反向滑出；滑动的 `slideOffsets` 交给 `PlayerTransition.play`，与幽灵位移动画共用同一个 `ValueAnimator` 和同一进度逐帧写 `translationX`，终点严格等于最终布局位置（进入为 0），不会出现歌词停在偏右位置、落位瞬间才瞬移回居中的情况。
+8. **横屏布局**：`layout-land/activity_player.xml` 为三列——左列（封面、歌名歌手、进度、控制）、中列歌词、右列 56dp 竖向侧边栏 `player_rail`（无背景底色，放返回、翻译、播放列表、添加到歌单，不再占用顶部横向一行）；歌名与歌手按封面中轴线居中。进度条两侧时间文案由 `pinTimeLabelWidth()` 按「000:00」测量定宽并分别右/左对齐，进度条起点不再随数字位数移动。从迷你播放器进入时侧边栏与歌词列各自从屏幕右侧外滑入（`slideInViews` / `offRightDistance`），退场反向滑出；滑动的 `slideOffsets` 交给 `PlayerTransition.play`，与幽灵位移动画共用同一个 `ValueAnimator` 和同一进度逐帧写 `translationX`，终点严格等于最终布局位置（进入为 0），不会出现歌词停在偏右位置、落位瞬间才瞬移回居中的情况。左列整体垂直居中：XML 声明对称的上下 padding（12dp）与 `gravity="center_vertical"`，首次布局后 `centerLandscapeCoverColumn` 把封面区域由 weight 占满剩余高度改为固定尺寸（列宽与可用高度取小，矮屏仍自适应缩小封面），使封面顶部到屏幕顶部的距离与控制区底部到屏幕底部的距离严格相等。
 
 **迷你播放器展开与收回**
 
