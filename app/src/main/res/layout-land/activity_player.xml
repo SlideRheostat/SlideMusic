@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 横屏（平板等）：左列封面+信息+进度+控制，右列歌词，全部同屏（参照网页端播放页分区） -->
+<!-- 横屏（平板等）：左列封面+信息+进度+控制，中列歌词，右列竖向侧边栏（返回/翻译/播放列表/添加歌单） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/player_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/colorSurface"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:fitsSystemWindows="true"
     android:orientation="horizontal">
 
@@ -17,43 +19,9 @@
         android:layout_weight="1"
         android:orientation="vertical"
         android:paddingStart="24dp"
+        android:paddingTop="8dp"
         android:paddingEnd="16dp"
         android:paddingBottom="16dp">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:gravity="center_vertical"
-            android:minHeight="56dp"
-            android:orientation="horizontal"
-            android:padding="4dp">
-
-            <ImageButton
-                android:id="@+id/btn_back"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_circle_ripple"
-                android:contentDescription="@null"
-                app:srcCompat="@drawable/ic_back"
-                app:tint="?attr/colorOnSurfaceVariant" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <ImageButton
-                android:id="@+id/btn_trans_toggle"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_circle_ripple"
-                android:contentDescription="@string/btn_trans"
-                android:visibility="gone"
-                app:srcCompat="@drawable/ic_translate"
-                app:tint="?attr/colorOnSurfaceVariant" />
-        </LinearLayout>
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
@@ -83,8 +51,8 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitCenter"
-                    app:srcCompat="@drawable/ic_music_note"
-                    app:shapeAppearanceOverlay="@style/ShapeAppearance.Lite.Rounded12" />
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.Lite.Rounded12"
+                    app:srcCompat="@drawable/ic_music_note" />
 
                 <com.google.android.material.imageview.ShapeableImageView
                     android:id="@+id/cover_incoming"
@@ -97,7 +65,7 @@
             </FrameLayout>
         </androidx.constraintlayout.widget.ConstraintLayout>
 
-        <!-- 歌名/歌手左置，加号在最右侧用于添加到自建歌单 -->
+        <!-- 歌名/歌手：与封面同心，相对封面中轴线居中 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -126,7 +94,7 @@
                         android:id="@+id/song_name"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:gravity="start"
+                        android:gravity="center"
                         android:maxLines="1"
                         android:textAppearance="@style/TextAppearance.Material3.TitleLarge"
                         android:textColor="?attr/colorOnSurface" />
@@ -146,7 +114,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:background="?attr/selectableItemBackground"
-                        android:gravity="start"
+                        android:gravity="center"
                         android:maxLines="1"
                         android:paddingTop="2dp"
                         android:paddingBottom="2dp"
@@ -154,24 +122,6 @@
                         android:textColor="?attr/colorOnSurfaceVariant" />
                 </HorizontalScrollView>
             </LinearLayout>
-
-            <ImageButton
-                android:id="@+id/btn_queue"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_circle_ripple"
-                android:contentDescription="@string/player_queue"
-                app:srcCompat="@drawable/ic_playlist"
-                app:tint="?attr/colorOnSurfaceVariant" />
-
-            <ImageButton
-                android:id="@+id/btn_add_to_playlist"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_circle_ripple"
-                android:contentDescription="@string/add_to_playlist"
-                app:srcCompat="@drawable/ic_add"
-                app:tint="?attr/colorOnSurfaceVariant" />
         </LinearLayout>
 
         <!-- 时间位于进度条两侧，压缩整行高度 -->
@@ -285,13 +235,15 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 右列：歌词；不加底部内边距，歌词视口延伸到屏幕底边，避免最后一行提前被裁切 -->
+    <!-- 中列：歌词；不加底部内边距，歌词视口延伸到屏幕底边，避免最后一行提前被裁切 -->
     <FrameLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="1"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:paddingStart="8dp"
-        android:paddingEnd="32dp">
+        android:paddingEnd="16dp">
 
         <ScrollView
             android:id="@+id/lyric_scroll"
@@ -319,4 +271,59 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
     </FrameLayout>
+
+    <!-- 右列：竖向侧边栏（窄栏、无背景底色，图标竖向排列，独立占一列） -->
+    <LinearLayout
+        android:id="@+id/player_rail"
+        android:layout_width="56dp"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <ImageButton
+            android:id="@+id/btn_back"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:background="@drawable/bg_circle_ripple"
+            android:contentDescription="@null"
+            app:srcCompat="@drawable/ic_back"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
+        <ImageButton
+            android:id="@+id/btn_trans_toggle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_circle_ripple"
+            android:contentDescription="@string/btn_trans"
+            android:visibility="gone"
+            app:srcCompat="@drawable/ic_translate"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
+        <ImageButton
+            android:id="@+id/btn_queue"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_circle_ripple"
+            android:contentDescription="@string/player_queue"
+            app:srcCompat="@drawable/ic_playlist"
+            app:tint="?attr/colorOnSurfaceVariant" />
+
+        <ImageButton
+            android:id="@+id/btn_add_to_playlist"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_circle_ripple"
+            android:contentDescription="@string/add_to_playlist"
+            app:srcCompat="@drawable/ic_add"
+            app:tint="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
 </LinearLayout>

@@ -22,6 +22,7 @@ import androidx.core.widget.ImageViewCompat
 import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
@@ -97,6 +98,8 @@ class HomeFragment : Fragment() {
 
     /** 每日推荐首曲封面与整份列表 */
     private var dailyCoverUrl: String? = null
+    /** 每日推荐封面的往返滚动进度（0..1），跨 LayoutManager/ViewHolder 重建保留。 */
+    private var dailyCoverScrollProgress = 0f
     private var dailySongs: List<Song> = emptyList()
 
     // ---- 私人FM ----
@@ -160,6 +163,8 @@ class HomeFragment : Fragment() {
         super.onResume()
         // 自定义主题色变化后重新着色分类条
         tabStrip?.setActiveColor(ThemeAccent.primary(requireContext()))
+        // 性能模式开关变化后立即停用/恢复每日推荐封面的慢速上下位移。
+        (header?.dailyCover as? DailyCoverView)?.syncPerformanceMode()
     }
 
     override fun onDestroyView() {
@@ -183,15 +188,25 @@ class HomeFragment : Fragment() {
     private fun setupPortrait(view: View) {
         val rv = view.findViewById<RecyclerView>(R.id.recycler)
         recycler = rv
-        val lm = GridLayoutManager(requireContext(), spanCount)
-        lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            // 头部与底部"加载更多"独占整行
-            override fun getSpanSize(position: Int): Int =
-                if (position == 0 || position == (rv.adapter?.itemCount ?: 0) - 1) spanCount else 1
-        }
-        rv.layoutManager = lm
         rv.adapter = HomeAdapter()
+        applyPortraitLayoutManager()
         loadPortrait()
+    }
+
+    /** 竖屏推荐歌单：卡片网格 / 与「我的音乐库」一致的单列列表。 */
+    private fun applyPortraitLayoutManager() {
+        val rv = recycler ?: return
+        if (Prefs.homePlaylistListMode) {
+            rv.layoutManager = LinearLayoutManager(requireContext())
+        } else {
+            val lm = GridLayoutManager(requireContext(), spanCount)
+            lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+                // 头部与底部"加载更多"独占整行
+                override fun getSpanSize(position: Int): Int =
+                    if (position == 0 || position == (rv.adapter?.itemCount ?: 0) - 1) spanCount else 1
+            }
+            rv.layoutManager = lm
+        }
     }
 
     private val portraitPaginated: Boolean
@@ -251,9 +266,35 @@ class HomeFragment : Fragment() {
     }
 
     private fun updateCategoryButton() {
-        val b = header?.categoryButton ?: return
-        b.visibility = if (isLandscape) View.GONE else View.VISIBLE
-        b.text = getString(categories[activeCat].label)
+        val h = header ?: return
+        if (isLandscape) {
+            h.categoryRow.visibility = View.GONE
+            h.categoryButton.visibility = View.GONE
+            h.displayModeButton.visibility = View.GONE
+            return
+        }
+        h.categoryRow.visibility = View.VISIBLE
+        h.categoryButton.visibility = View.VISIBLE
+        h.displayModeButton.visibility = View.VISIBLE
+        h.categoryButton.text = getString(categories[activeCat].label)
+        val listMode = Prefs.homePlaylistListMode
+        h.displayModeButton.setImageResource(
+            if (listMode) R.drawable.ic_grid_view else R.drawable.ic_view_list
+        )
+        h.displayModeButton.contentDescription = getString(
+            if (listMode) R.string.switch_playlist_to_grid else R.string.switch_playlist_to_list
+        )
+    }
+
+    /** 切换竖屏推荐歌单卡片网格/单列展示，并记住选择。 */
+    private fun togglePlaylistDisplayMode() {
+        if (isLandscape) return
+        // 切换 LayoutManager 会让头部 View 重新创建；先记下每日推荐当前滚动位置。
+        (header?.dailyCover as? DailyCoverView)?.let { dailyCoverScrollProgress = it.scrollProgress }
+        Prefs.homePlaylistListMode = !Prefs.homePlaylistListMode
+        applyPortraitLayoutManager()
+        recycler?.adapter?.notifyDataSetChanged()
+        updateCategoryButton()
     }
 
     private fun loadMorePortrait() {
@@ -307,6 +348,9 @@ class HomeFragment : Fragment() {
         val items = view.findViewById<LinearLayout>(R.id.home_tab_items)
         val indicator = view.findViewById<View>(R.id.home_tab_indicator)
         tabStrip = TabStripController(p, bar, items, indicator, appBar, catCount).apply {
+            // 点击时（大卡片折叠 + 切页动画期间）就预取目标页数据，
+            // 避免停稳后才发起请求导致动画末尾空白页闪现
+            onBeforeSelect = { pageAdapters.getOrPut(it) { CatPageAdapter(it) }.ensureLoaded() }
             // 页面停稳后再加载当前页，并延迟预取下相邻页
             onSettled = { index ->
                 pageAdapters[index]?.ensureLoaded()
@@ -486,9 +530,10 @@ class HomeFragment : Fragment() {
     private inner class HomeAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount(): Int = 1 + playlists.size + 1
 
-        override fun getItemViewType(position: Int): Int = when (position) {
-            0 -> 0
-            itemCount - 1 -> 2
+        override fun getItemViewType(position: Int): Int = when {
+            position == 0 -> 0
+            position == itemCount - 1 -> 2
+            Prefs.homePlaylistListMode -> 3
             else -> 1
         }
 
@@ -497,6 +542,7 @@ class HomeFragment : Fragment() {
             return when (type) {
                 0 -> HeaderVH(inf.inflate(R.layout.item_home_header, group, false))
                 2 -> LoadMoreVH(inf.inflate(R.layout.item_load_more, group, false))
+                3 -> PlaylistRowVH(inf.inflate(R.layout.item_song, group, false))
                 else -> PlaylistVH(inf.inflate(R.layout.item_playlist, group, false))
             }
         }
@@ -523,6 +569,17 @@ class HomeFragment : Fragment() {
                 h.name.text = p.name
                 h.count.text = formatCount(p.playCount)
                 ImageLoader.load(h.cover, p.cover, 300)
+                h.itemView.setOnClickListener {
+                    startActivity(PlaylistActivity.launch(requireContext(), p.id, p.name))
+                }
+            } else if (h is PlaylistRowVH) {
+                val p = playlists[pos - 1]
+                h.name.text = p.name
+                h.artist.text = getString(
+                    R.string.playlist_meta, p.trackCount, formatCount(p.playCount)
+                )
+                h.like.visibility = View.GONE
+                ImageLoader.load(h.cover, p.cover, 120)
                 h.itemView.setOnClickListener {
                     startActivity(PlaylistActivity.launch(requireContext(), p.id, p.name))
                 }
@@ -572,6 +629,9 @@ class HomeFragment : Fragment() {
         applyFmGradient(h, fmColorValue)
         if (h.fmCover.tag == null) h.fmCover.tag = ""
 
+        val dailyCover = h.dailyCover as? DailyCoverView
+        dailyCover?.onProgress = { dailyCoverScrollProgress = it }
+        dailyCover?.setScrollProgress(dailyCoverScrollProgress)
         ImageLoader.load(h.dailyCover, dailyCoverUrl, 600)
         h.cardDaily.setOnClickListener {
             if (!Prefs.loggedIn) needLogin() else startActivity(PlaylistActivity.daily(requireContext()))
@@ -584,6 +644,7 @@ class HomeFragment : Fragment() {
         h.fmDislike.setOnClickListener { nextFm(dislike = true) }
 
         h.categoryButton.setOnClickListener { showCategoryDialog() }
+        h.displayModeButton.setOnClickListener { togglePlaylistDisplayMode() }
         updateCategoryButton()
         refreshFm()
     }
@@ -604,7 +665,9 @@ class HomeFragment : Fragment() {
         val fmNext: ImageButton = v.findViewById(R.id.fm_next)
         val fmDislike: ImageButton = v.findViewById(R.id.fm_dislike)
         val fmLabel: TextView = v.findViewById(R.id.fm_label)
+        val categoryRow: View = v.findViewById(R.id.category_row)
         val categoryButton: MaterialButton = v.findViewById(R.id.category_button)
+        val displayModeButton: ImageButton = v.findViewById(R.id.btn_playlist_display)
     }
 
     private class LoadMoreVH(v: View) : RecyclerView.ViewHolder(v) {
@@ -617,6 +680,14 @@ class HomeFragment : Fragment() {
         val count: TextView = v.findViewById(R.id.count)
     }
 
+    /** 竖列模式复用「我的音乐库」的歌单行：小封面、歌名与 N 首 · N 次播放。 */
+    private class PlaylistRowVH(v: View) : RecyclerView.ViewHolder(v) {
+        val cover: ImageView = v.findViewById(R.id.cover)
+        val name: TextView = v.findViewById(R.id.name)
+        val artist: TextView = v.findViewById(R.id.artist)
+        val like: View = v.findViewById(R.id.btn_like)
+    }
+
     // ---------- 每日推荐 ----------
 
     private fun loadDaily() {
@@ -625,13 +696,19 @@ class HomeFragment : Fragment() {
             val list = r.getOrNull() ?: return@recommendSongs
             if (list.isEmpty()) return@recommendSongs
             dailySongs = list
-            dailyCoverUrl = list.first().cover
+            val coverUrl = list.first().cover
+            if (coverUrl != dailyCoverUrl) {
+                // 换了封面才归零；同一封面重绑/切换展示方式时沿用已保存的滚动进度。
+                dailyCoverScrollProgress = 0f
+                dailyCoverUrl = coverUrl
+            }
             refreshDaily()
         }
     }
 
     private fun refreshDaily() {
         val h = header ?: return
+        (h.dailyCover as? DailyCoverView)?.setScrollProgress(dailyCoverScrollProgress)
         ImageLoader.load(h.dailyCover, dailyCoverUrl, 600)
         if (recycler?.adapter != null) recycler?.adapter?.notifyItemChanged(0)
     }

@@ -28,6 +28,7 @@ import androidx.core.widget.CompoundButtonCompat
 import androidx.core.widget.ImageViewCompat
 import com.litemusic.Prefs
 import com.litemusic.R
+import kotlin.math.pow
 
 /**
  * 自定义主题色：以用户颜色为 seed，按默认 M3 主题的“主色 / 主色容器 / 前景色”关系
@@ -64,6 +65,16 @@ object ThemeAccent {
             Configuration.UI_MODE_NIGHT_YES
 
     fun primary(context: Context): Int = color(context)
+
+    /**
+     * 强调色用于次级文字（歌手/专辑/时长）时的颜色：沿用主题色的色调，
+     * 相对亮度保持当前主题的 colorOnSurfaceVariant / colorOnSurface 比例。
+     */
+    fun secondaryText(context: Context): Int = proportionalSecondaryColor(
+        color(context),
+        themeColor(context, com.google.android.material.R.attr.colorOnSurface),
+        themeColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant),
+    )
 
     /** 当前实际生效的主题色（#RRGGBB）：浅色模式下默认浅粉会显示为品牌红 */
     fun hex(context: Context): String = String.format("#%06X", 0xFFFFFF and color(context))
@@ -425,3 +436,59 @@ object ThemeAccent {
         return tv.data
     }
 }
+
+/**
+ * 生成强调色的次级文字色：目标亮度 = 主色相对亮度 ×（原次级文字亮度 / 原标题亮度）。
+ * 变亮时在线性光空间向白色混合，变暗时向黑色混合，保留主题色的色相特征；
+ * 纯整数运算实现，方便 JVM 单测直接验证，不依赖 Android 着色类。
+ */
+internal fun proportionalSecondaryColor(primary: Int, titleColor: Int, secondaryColor: Int): Int {
+    val primaryLuminance = relativeLuminance(primary)
+    val titleLuminance = relativeLuminance(titleColor)
+    if (primaryLuminance <= 0.0 || titleLuminance <= 0.0) return primary
+    val target = (primaryLuminance * relativeLuminance(secondaryColor) / titleLuminance)
+        .coerceIn(0.0, 1.0)
+    if (kotlin.math.abs(target - primaryLuminance) < 0.0005) return primary
+
+    val toward = if (target > primaryLuminance) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+    var low = 0.0
+    var high = 1.0
+    repeat(24) {
+        val mid = (low + high) / 2.0
+        val candidate = relativeLuminance(blendLinear(primary, toward, mid))
+        // 向白色混合时亮度随比例上升，向黑色混合时随比例下降，分别保持二分方向。
+        val tooFar = if (target > primaryLuminance) candidate < target else candidate > target
+        if (tooFar) low = mid else high = mid
+    }
+    return blendLinear(primary, toward, (low + high) / 2.0)
+}
+
+internal fun relativeLuminance(color: Int): Double =
+    0.2126 * linearChannel((color ushr 16) and 0xFF) +
+        0.7152 * linearChannel((color ushr 8) and 0xFF) +
+        0.0722 * linearChannel(color and 0xFF)
+
+private fun linearChannel(channel: Int): Double {
+    val s = channel / 255.0
+    return if (s <= 0.04045) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+}
+
+private fun blendLinear(from: Int, to: Int, fraction: Double): Int {
+    val f = fraction.coerceIn(0.0, 1.0)
+    fun channel(fromShift: Int, toShift: Int): Int {
+        val a = ((from ushr fromShift) and 0xFF) / 255.0
+        val b = ((to ushr toShift) and 0xFF) / 255.0
+        val linear = linearChannelValue(a) + (linearChannelValue(b) - linearChannelValue(a)) * f
+        val srgb = if (linear <= 0.0031308) {
+            linear * 12.92
+        } else {
+            1.055 * linear.pow(1.0 / 2.4) - 0.055
+        }
+        return (srgb.coerceIn(0.0, 1.0) * 255.0 + 0.5).toInt()
+    }
+    return (0xFF shl 24) or (channel(16, 16) shl 16) or
+        (channel(8, 8) shl 8) or channel(0, 0)
+}
+
+private fun linearChannelValue(s: Double): Double =
+    if (s <= 0.04045) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)

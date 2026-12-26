@@ -34,8 +34,22 @@ class SongAdapter(
     /** 长按整行时回调；为空时不挂长按手势 */
     private val onItemLongClick: ((Song) -> Unit)? = null,
     private val detailRow: Int = 0,
+    /** 歌单页启用：当前正在播放的歌曲用主题色高亮歌名 */
+    private val highlightCurrentSong: Boolean = false,
     private val onClick: (Int) -> Unit,
 ) : RecyclerView.Adapter<SongAdapter.VH>() {
+
+    private var playingSongId: Long? = null
+
+    /** 播放歌曲变化时由歌单页调用；只刷新新旧两行，避免整表重绑。 */
+    fun setPlayingSongId(songId: Long?) {
+        if (!highlightCurrentSong || playingSongId == songId) return
+        val previous = playingSongId
+        playingSongId = songId
+        for (i in songs.indices) {
+            if (songs[i].id == previous || songs[i].id == songId) notifyItemChanged(i)
+        }
+    }
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.cover)
@@ -76,23 +90,52 @@ class SongAdapter(
     override fun onBindViewHolder(h: VH, position: Int) {
         val song = songs[position]
         h.itemView.tag = song.id
-        h.name.text = song.name
-        h.trackNumber?.let {
-            it.text = (position + 1).toString()
+        val baseTitleColor = MaterialColors.getColor(
+            h.name, com.google.android.material.R.attr.colorOnSurface
+        )
+        val isCurrent = highlightCurrentSong && song.id == playingSongId
+        val baseSecondaryColor = MaterialColors.getColor(
+            h.artist, com.google.android.material.R.attr.colorOnSurfaceVariant
+        )
+        val titleColor = if (isCurrent) {
+            ThemeAccent.primary(h.itemView.context)
+        } else {
+            baseTitleColor
+        }
+        val secondaryColor = if (isCurrent) {
+            ThemeAccent.secondaryText(h.itemView.context)
+        } else {
+            baseSecondaryColor
+        }
+        val trackNumber = h.trackNumber
+        if (trackNumber != null) {
+            trackNumber.text = (position + 1).toString()
+            h.name.setTextColor(baseTitleColor)
             val line = android.text.SpannableStringBuilder(song.name)
+            if (titleColor != baseTitleColor) {
+                line.setSpan(
+                    android.text.style.ForegroundColorSpan(titleColor),
+                    0, line.length, 0
+                )
+            }
             if (song.artists.isNotBlank()) {
                 val start = line.length
                 line.append(" · ").append(song.artists)
-                line.setSpan(android.text.style.ForegroundColorSpan(h.artist.currentTextColor), start, line.length, 0)
+                line.setSpan(android.text.style.ForegroundColorSpan(secondaryColor), start, line.length, 0)
                 line.setSpan(android.text.style.RelativeSizeSpan(0.85f), start, line.length, 0)
             }
             h.name.text = line
             h.artist.visibility = View.GONE
+        } else {
+            h.name.text = song.name
+            h.name.setTextColor(titleColor)
         }
+        h.artist.setTextColor(secondaryColor)
         // 横屏布局有独立专辑列：歌手留在歌名下方，专辑放入右列；竖屏仍合并为一行
         val albumColumn = h.albumColumn
         if (albumColumn != null) {
             h.artist.text = song.artists
+            albumColumn.setTextColor(secondaryColor)
             if (song.album.isEmpty()) {
                 albumColumn.visibility = View.GONE
             } else {
@@ -126,6 +169,7 @@ class SongAdapter(
         h.size.setOnLongClickListener(null)
         h.size.isClickable = false
         h.size.isLongClickable = false
+        h.size.setTextColor(secondaryColor)
 
         h.onSingleTap = {
             val p = h.bindingAdapterPosition

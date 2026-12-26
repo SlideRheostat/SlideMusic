@@ -231,7 +231,7 @@ class MineFragment : Fragment() {
             // 点击已选中的分类：收起大卡片，并立即补做积压刷新
             onSelectCurrent = {
                 cancelTransition()
-                appBar?.setExpanded(false, true)
+                appBar?.setExpanded(false, !Prefs.performanceMode)
                 if (pendingRebuild) {
                     pendingRebuild = false
                     rebuildNow()
@@ -693,8 +693,10 @@ class MineFragment : Fragment() {
             } else {
                 rv.layoutManager = GridLayoutManager(parent.context, landColumns).apply {
                     spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                        override fun getSpanSize(position: Int): Int =
-                            if (page?.rows?.getOrNull(position)?.type == TYPE_ITEM) 1 else landColumns
+                        override fun getSpanSize(position: Int): Int {
+                            val type = page?.rows?.getOrNull(position)?.type
+                            return if (type == TYPE_ITEM || type == TYPE_NEW_PLAYLIST) 1 else landColumns
+                        }
                     }
                 }
                 if (viewType == TAB_PLAYLISTS) rv.addItemDecoration(PlaylistGroupDivider(parent.context))
@@ -794,8 +796,9 @@ class MineFragment : Fragment() {
     private class HintVH(val text: android.widget.TextView) : RecyclerView.ViewHolder(text)
     private class DividerVH(v: View) : RecyclerView.ViewHolder(v)
     private class NewPlaylistVH(v: View) : RecyclerView.ViewHolder(v) {
-        val button: com.google.android.material.button.MaterialButton =
-            v.findViewById(R.id.btn_new_playlist)
+        val button: View = v.findViewById(R.id.btn_new_playlist)
+        val plus: ImageView? = v.findViewById(R.id.new_playlist_plus)
+        val placeholder: View? = v.findViewById(R.id.new_playlist_placeholder)
     }
 
     // ---------- 竖屏头部 ----------
@@ -1127,6 +1130,10 @@ class MineFragment : Fragment() {
 
     private fun bindNewPlaylist(h: NewPlaylistVH) {
         h.button.setOnClickListener { showCreatePlaylist() }
+        // 横屏卡片里的虚线和加号都跟随当前主题色（竖屏按钮仍由 MaterialButton 自行着色）。
+        val accent = ThemeAccent.primary(requireContext())
+        h.plus?.let { ImageViewCompat.setImageTintList(it, ColorStateList.valueOf(accent)) }
+        h.placeholder?.let { ThemeAccent.tintBackground(it, accent) }
     }
 
     private fun bindRankFilter(h: RankFilterVH) {

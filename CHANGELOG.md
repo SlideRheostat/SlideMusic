@@ -2,6 +2,214 @@
 
 本文件记录 LiteMusic Android 从 3.1.5 起的全部功能变更与问题修复。
 
+## 3.9.27
+
+### 修复
+- 横屏分类条切页位移动画经常卡顿、位移过程中"闪回"几个瞬间的问题（首页与「我的」共用 `TabStripController`）：
+  - `finishTransition` 竞态：`setCurrentItem(index, false)` 对 `currentItem` 的同步是异步的（下次 layout 才生效），收尾却回读 `pager.currentItem`，拿到半程旧值后标签配色与宿主取数闪回切换前的页；手写位移动画的收尾改为显式传入目标下标。
+  - `onPageScrollStateChanged(IDLE)` 无条件收尾：`endFakeDrag` 的尾部结算、上一次原生平滑滚动的完成都会触发 IDLE，在手写动画进行中用半程旧值提前收尾造成闪回；新增 `tapAnimating / pageScrollRunning` 守卫，动画期间忽略提前/重复到达的 IDLE。
+  - 双滚动驱动争抢位移：拖拽松手吸附原用 `setCurrentItem(x, true)` 触发 RecyclerView 原生平滑滚动，与下一次点按切页的手写 `scrollBy` 动画同时驱动同一 RecyclerView 时互相争抢，产生振荡闪回与掉帧；现统一收敛到令牌保护的 `startPageScroll`（新增 `snapTo`，距离过近直接落位），全部分页容器平滑位移不再出现原生平滑滚动，新交互以 `pageScrollToken` 使旧动画立即失效。
+  - 松手后 120ms 内的交互时序：再次点按/拖拽时上一轮冻结循环的吸附会"劫持"新交互——`select()` 开始切页即作废令牌，冻结循环记录令牌并在变化时静默退出；新拖拽接管时先退出旧 fakeDrag 再 `beginFakeDrag`，避免拖拽状态冲突；冻结循环收尾前检查 `isFakeDragging`，避免 fakeDrag 已被提前退出时 `endFakeDrag` 抛 `IllegalStateException`。
+- 首页横屏切页在点击时（大卡片折叠 + 位移动画期间）即预取目标页数据（`onBeforeSelect` 提前 `ensureLoaded`），不再等停稳后才发起请求，消除动画末尾的空白页闪现。
+
+### 验证
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`、`:app:assembleDebug` 通过；`SlideMusic-v3.9.27.apk` 与 `YesPlayMusic-v3.9.27-debug.apk`（内容相同，与历史版本惯例一致）已输出到 `SlideMusic-Android/` 根目录。
+
+### 版本
+- 版本号升至 3.9.27，`versionCode` 为 222。
+
+## 3.9.26
+
+### 修复
+- 横屏从迷你播放器进入播放页时歌词列先停在偏右位置、落位瞬间才瞬移到正确居中的问题：
+  - 侧边栏与歌词列的横向滑入不再由独立的 `ViewPropertyAnimator` 负责，而是把 `slideOffsets` 传给 `PlayerTransition.play`，与幽灵元素共用同一个 `ValueAnimator` 和同一个动画进度逐帧写入 `translationX`；滑入终点严格等于最终布局位置（`translationX = 0`），落位帧把最终值再落定一次，退场也沿同一时间轴反向滑出。
+- 横屏歌名/歌手文字在幽灵转场末尾贴在左侧、落位后跳到相对封面居中位置的问题：
+  - 新增 `PlayerTransition.textScreenRect()`，按 TextView 排版后的实际行宽（与可见区域取交集）计算文字矩形，代替被 `HorizontalScrollView.fillViewport` 拉成整列宽的 View 矩形；`PlayerActivity` 与 `MiniPlayerController` 的快照统一改用该矩形，横屏居中文字与竖屏左对齐文字在两端都与真实控件重合。
+
+### 验证
+- `:app:compileDebugKotlin`、`:app:testDebugUnitTest`、`:app:assembleDebug` 通过；debug 单元测试 37/37 通过。`SlideMusic-v3.9.26.apk` 与 `YesPlayMusic-v3.9.26-debug.apk` 已输出到 `SlideMusic-Android/` 根目录（与其他历史版本 APK 放在一起）。
+
+### 版本
+- 版本号升至 3.9.26，`versionCode` 为 221。
+
+## 3.9.25
+
+### 修改
+- 横屏播放页右侧侧边栏收窄并去掉底色：`player_rail` 宽度由 80dp 改为 56dp，移除 `colorSurfaceContainer` 背景（改为透明，与页面背景一致），图标仍竖向居中排列；歌词列与左列因此各获得更宽的可用空间。
+
+### 验证
+- `:app:assembleDebug` 成功，`YesPlayMusic-v3.9.25-debug.apk` 已输出。
+
+### 版本
+- 版本号升至 3.9.25，`versionCode` 为 220。
+
+## 3.9.24
+
+### 修改
+- 横屏播放页右侧新增竖向侧边栏（`player_rail`，80dp、`colorSurfaceContainer` 背景，对齐主界面 Navigation Rail）：
+  - 返回、翻译、播放列表、添加到歌单四个入口从顶部横排迁入侧边栏，独立占一列竖向空间；横屏不再有顶部横向工具栏，封面区域拿到多出来的 56dp 高度。
+  - 左列歌名与歌手改为按封面中轴线居中（`gravity="center"`），原右侧的播放列表/添加歌单按钮随侧边栏移除。
+  - `layout-land/activity_player.xml` 歌词列右内边距收窄到 16dp，父链关闭裁剪，允许歌词滑入时从侧边栏下方穿过。
+- 横屏从迷你播放器进入播放页时，侧边栏与歌词列各自从屏幕右侧外滑入（`slideInViews` / `offRightDistance`，与既有淡入、幽灵位移动画共用 430ms `emphasizedDecelerate` 时间轴），退场反向滑出屏幕右侧。
+- 进度条起点固定：新增 `pinTimeLabelWidth()`，按同一字号测量「00:00」与三位分钟「000:00」中较宽者给两侧时间文案定宽，当前时间右对齐、总时长左对齐，进度条起止位置不再随数字位数变化左右移动（横竖屏同时生效）。
+
+### 验证
+- `:app:assembleDebug` 成功，`YesPlayMusic-v3.9.24-debug.apk` 已输出。
+
+### 版本
+- 版本号升至 3.9.24，`versionCode` 为 219。
+
+## 3.9.23
+
+### 修改
+- 横屏歌单网格「新建歌单」卡片配色补齐：
+  - 外层虚线圆角边框改用当前主题色，与居中加号一致；`bg_new_playlist_dashed.xml` 描边基色改为 `colorPrimary`，`bindNewPlaylist` 通过 `ThemeAccent.tintBackground(placeholder, ThemeAccent.primary(context))` 跟随自定义主题色（透明填充保持透明，只着色描边）。
+  - `layout-land/item_new_playlist.xml` 的 `MaterialCardView` 背景由透明改为 `?attr/colorSurfaceContainerLow`、阴影 `1dp`，与普通歌单卡片一致；该背景覆盖卡片整体，因此「新建歌单」文字下方有同款背景，虚线框内部也同步带背景色。
+  - 竖屏「新建歌单」按钮不受影响。
+
+### 验证
+- `:app:testDebugUnitTest` 37/37 通过，`:app:assembleDebug` 成功。
+- API 36 模拟器横屏深色主题、真实歌单网格：新卡片与普通卡片边界一致，卡片背景与普通歌单相同，虚线边框及加号均为主题色，标题区域有卡片背景。
+
+### 版本
+- 版本号升至 3.9.23，`versionCode` 为 218。
+
+## 3.9.22
+
+### 修改
+- 横屏「我的」→ 歌单网格的「新建歌单」由底部整行按钮改为歌单末尾的卡片式入口：
+  - `GridLayoutManager.SpanSizeLookup` 让 `TYPE_NEW_PLAYLIST` 与普通 `TYPE_ITEM` 一样只占 1 列，位于全部自建/收藏歌单之后。
+  - 新增 `layout-land/item_new_playlist.xml`：透明 `MaterialCardView` 使用与普通卡片相同的外边距和圆角，内部 1:1 的虚线圆角框（`drawable/bg_new_playlist_dashed.xml`，`colorOutlineVariant` 描边）与歌单封面等大，居中 `ic_add` 加号，下方复用普通歌单标题的 padding、`BodyMedium` 字号和 `colorOnSurface` 显示「新建歌单」。卡片总边界、封面占位框大小与相邻歌单卡片一致。
+  - 根节点复用 `btn_new_playlist` id 与 `NewPlaylistVH` 点击逻辑，点击打开原有新建歌单对话框；`bindNewPlaylist` 把横屏加号 tint 为 `ThemeAccent.primary(requireContext())`，跟随自定义主题色。
+  - 竖屏 `layout/item_new_playlist.xml` 未改，仍为底部居中描边按钮。
+
+### 验证
+- `:app:testDebugUnitTest` 37/37 通过，`:app:assembleDebug` 成功。
+- API 36 模拟器横屏、深色主题、真实歌单数据：滚动到歌单末尾，新卡片位于最后一行最后一列，占位框与相邻封面同宽同高，虚线/加号/「新建歌单」标签正常；点击新卡片弹出「新建歌单」输入对话框。
+
+### 版本
+- 版本号升至 3.9.22，`versionCode` 为 217。
+
+## 3.9.21
+
+### 新增
+- 歌单当前播放行的层次化主题色：
+  - 歌名继续使用 `ThemeAccent.primary(context)`；歌手文字（含竖屏合并的“歌手 - 专辑”）、横屏独立专辑列以及「我喜欢的音乐」行尾时长改用 `ThemeAccent.secondaryText(context)`。
+  - 次级文字色由 `proportionalSecondaryColor(primary, colorOnSurface, colorOnSurfaceVariant)` 计算：目标相对亮度 = 主题主色亮度 ×（原次级文字亮度 / 原标题亮度），在线性光空间向白/黑混合得到，使次级文字与歌名的亮度比与普通行一致；浅色主题下比主色更亮，深色主题下比主色更暗。
+  - 横屏带曲序的专辑行用两个 `ForegroundColorSpan` 分别着色歌名与歌手后缀，曲序保持原色；竖屏普通行分别设置各 `TextView` 的颜色。
+
+### 测试
+- 新增 `ThemeAccentColorTest`：验证浅色/深色 M3 默认文字色的亮度比保持（误差 < 0.004），以及原次级与标题亮度一致时保持主色不变。
+
+### 版本
+- 版本号升至 3.9.21，`versionCode` 为 216。
+
+## 3.9.20
+
+### 新增
+- 歌单当前播放歌曲主题色高亮：
+  - `SongAdapter` 新增 `highlightCurrentSong` 开关（仅 `PlaylistActivity` 启用）和 `setPlayingSongId(id)`；匹配当前播放歌曲 id 的行把歌名文字设为 `ThemeAccent.primary(context)`，跟随用户自定义主题色。
+  - 竖屏普通歌曲行直接修改歌名 `TextView` 颜色；横屏带曲序的专辑行使用 `ForegroundColorSpan` 只高亮歌名，后接的歌手文字保持次要文字色；横屏普通歌单的独立歌名列同样高亮。
+  - `PlaylistActivity` 在 `onStart/onStop` 注册和移除 `PlayerService.Listener`，歌曲切换（下一首、上一首、播放全部、从本页点播）时只刷新新旧歌曲所在行；重新进入歌单或正在播放时打开歌单，通过 `PlayerService.instance.currentSong.id` 恢复高亮。
+  - 不改变其它使用 `SongAdapter` 的搜索/缓存/历史列表的既有样式（默认关闭高亮）。
+
+### 验证
+- `:app:testDebugUnitTest` 8/8 通过，`:app:assembleDebug` 成功；模拟器打开歌单点击歌曲及切换下一首后，核对当前歌曲歌名随主题色高亮且旧歌曲恢复普通颜色。
+
+### 版本
+- 版本号升至 3.9.20，`versionCode` 为 215。
+
+## 3.9.19
+
+### 修复
+- 竖屏每次切换首页推荐歌单的卡片/单列展示方式时，每日推荐封面的缓慢上下滚动会从头开始的问题：
+  - 原因：切换布局会触发 `DailyCoverView.setImageDrawable/onSizeChanged/onAttachedToWindow` 等重新启动 `ValueAnimator`，原实现每次从 `0f` 开始；`HomeFragment.bindHeader` 重新加载封面也会重置位置。
+  - 修复：`DailyCoverView` 改为维护可恢复的 raw phase（0..1，线性 `ValueAnimator` + 独立 `scrollEase` 映射位移，避免缓动被重复应用），并对外通过 `onProgress` 回传、`setScrollProgress` 恢复；`HomeFragment` 持有 `dailyCoverScrollProgress`，切换展示方式前抓取位置，重新绑定头部时回填，只有封面 URL 改变才归零。同一封面重绑、性能模式停用后再恢复也保持当前位置；性能模式仍不滚动。
+  - 实测日志：切换前捕获 `0.20878947`，切换后所有重启动均从 `0.20878947` 开始；约 0.84 秒后再次切换捕获 `0.22897369` 并从该值继续，未归零。
+- 使用 `priming` 屏蔽 `ValueAnimator.start()` 首次 0 回调，防止新 View 开头把宿主保存的进度误写为 0。
+
+### 验证
+- `:app:testDebugUnitTest` 8/8 通过；`:app:assembleDebug` 成功。
+- API 36 模拟器：连续点击展示方式切换按钮，对比切换前后封面裁切位置与日志中的 raw phase，进度连续保持并继续增长。
+
+### 版本
+- 版本号升至 3.9.19，`versionCode` 为 214。
+
+### 维护（版本保持 3.9.19 / 214）
+- 删除经静态检索和 Android Lint 确认无引用的代码：`VipMembership.isSvip`、`Song.playable`、`VipPurchaseLinks.forLevel(level)`、`TabStripController.syncColors()`；相应测试改为直接断言 `VipPurchaseLinks.VIP/SVIP` 常量。
+- 删除 Android Lint `UnusedResources` 确认未使用的资源：`drawable/ic_delete.xml` 以及字符串 `delete_playlist`、`delete_playlist_confirm`、`delete`。
+- 复核全部生产依赖（core / appcompat / material / constraintlayout / recyclerview / viewpager2 / zxing）与测试依赖（junit / org.json）均有源码或布局引用，无删除项。行为与版本号均未改变。
+
+## 3.9.18
+
+### 修复
+- 开启性能模式后，播放页从封面切到歌词时控制区（歌名、进度条、播放/切歌按钮）短暂叠在歌词文字上的问题：
+  - 原因：歌词淡入在 `syncLyricVisibility()` 后立即开始，而 `lyricScroll` 的底部让位边距（等于控制区高度）依赖 `playerBottom.post` 更新；淡入期间 `lyricTransition.isRunning` 让边距更新被跳过，导致控制区已贴底但歌词仍可绘制在它背后。
+  - 修复：淡出完成后先立即给歌词滚动区预留控制区高度的安全边距，等 `playerBottom` 完成目标布局后用 `doOnNextLayout` 更新为精确边距，再等下一帧 `postOnAnimation` 才开始歌词淡入；淡入结束兜底 `applyLyricMargins()`。
+  - 为等待间隙增加 `lyricFadePending` 防重复点击；若期间歌词回调/翻译切换触发 `syncLyricVisibility()`，会取消等待并恢复内容 alpha，避免内容卡在透明状态。
+- 连续截图验证：性能模式下点封面进入歌词，过渡中间帧的歌词被限制在控制区上方，按钮/进度条不再覆盖文字；最终高亮行正常居中。
+
+### 版本
+- 版本号升至 3.9.18，`versionCode` 为 213。
+
+## 3.9.17
+
+### 调整
+- 首页竖屏分类按钮行的展示方式切换按钮右边距由 12dp 改为 16dp，右边界与上方私人FM卡片的 16dp 右边距对齐（1080px/420dpi 模拟器下两者右边界同为 x=1038px）。
+
+### 验证
+- `:app:testDebugUnitTest` 8/8 通过；`:app:assembleDebug` 成功；模拟器 UI 层级实测 `btn_playlist_display` 与 `card_fm` 右边界一致。
+
+### 版本
+- 版本号升至 3.9.17，`versionCode` 为 212。
+
+## 3.9.16
+
+### 修复
+- 性能模式不再影响播放页歌词自动滚动：移除 `scrollToLine` 的性能模式快捷跳转分支，开启性能模式时仍使用原有平滑滚动动画定位当前歌词行（行高亮仍不缩放，只保留透明度与颜色渐变）。
+- 「我的」竖屏登录后「我喜欢的音乐」卡片顶部留白缩小到与首页「每日推荐」一致：`fragment_mine` 去掉多余顶部 padding，`item_mine_header` 顶部 padding 调整为 12dp，登录态隐藏账号卡后收藏卡不再叠加 top margin。模拟器实测两张卡片顶部 y 坐标同为 164px（内容区顶 132px）。
+
+### 调整
+- 设置项「已缓存的歌曲」文案精简为「已缓存歌曲」（缓存页标题仍为「已缓存的歌曲」）。
+- 首页竖屏分类按钮同一行最右侧新增展示方式切换按钮：
+  - 默认保持当前卡片网格；点击切换为与「我的音乐库」一致的单列歌单列表，复用 `item_song`（48dp 封面、歌名、`N 首 · N 次播放`），封面加载目标为 120px。
+  - 单列模式再点一次切回卡片网格；按钮图标与无障碍描述随当前模式变化（列表图标/卡片图标）。
+  - 选择通过 `Prefs.homePlaylistListMode` 持久化，冷启动、切页和竖屏重建后保持；横屏分类条布局不受影响。
+  - 两种展示共用同一 `HomeAdapter` 数据、分类筛选与加载更多逻辑，切换时重建对应 LayoutManager 并刷新条目类型。
+
+### 验证
+- `:app:testDebugUnitTest`：`AccountModelsTest` 8/8 通过。
+- API 36 模拟器：首页竖屏显示右侧切换按钮，点击后 7 条歌单从两列卡片切换为单列行（含 `N 首 · N 次播放`），重启后保持，再次点击恢复卡片；设置页显示「已缓存歌曲」；离线模拟登录态下首页 `card_daily` 与我的 `row_favorites` 顶部均为 y=164px。
+- 性能模式开启时用真实歌曲《魑魅魍魉》进入歌词页，歌词正常加载并随播放进度跨段后滚动到新的高亮行；`scrollToLine` 已恢复为无性能模式分支的原有平滑滚动。
+- API 19（Android 4.4.2）模拟器进行最终安装包冒烟检查。
+
+### 版本
+- 版本号升至 3.9.16，`versionCode` 为 211。
+
+## 3.9.15
+
+### 修复
+- 首次从迷你播放器展开播放页时封面先糊后清：迷你条改为与播放页共用 `600px` 内存/磁盘缓存，转场幽灵封面只读 `600px` 清晰图，不再回退 `120px` 缩略图；播放页也不再先用小图占位。转场中段实测大封面直接为清晰网格图。
+
+### 新增
+- 设置新增「性能模式」开关：开启后关闭所有复杂位移/缩放动画，仅保留透明度淡入淡出或直接落位。
+  - Activity 切换使用纯 alpha 淡入淡出，替代 M3 Fade through 的缩放曲线。
+  - 迷你条→播放页不再使用共享元素幽灵位移、进度环形变；播放页切歌由横向滑动/堆叠旋转改为原地淡入。
+  - 歌词/封面切换改为内容区交叉淡化，歌词高亮取消 0.95↔1.05 缩放（保留透明度/颜色渐变），歌词滚动与进度补间直接落位。
+  - 点赞/模式按钮反馈改为透明度脉冲；底栏与分类条点按直接切页并做页面淡入，禁用拖拽翻页和指示器缩放；每日推荐封面停止上下缓动，迷你进度环取消补间；列表默认增删/变更位移动画关闭。
+
+### 调整
+- 「已缓存的歌曲」页删除「播放全部」按钮，原位置改为「清除缓存」按钮；点击后仍弹确认框，清除全部音频缓存并保留正在播放的歌曲，完成后刷新列表与统计，无缓存时按钮禁用。
+- 设置页移除「清除歌曲缓存」行；相关确认、清理、保留当前播放歌曲的逻辑统一迁至缓存页，原设置页的缓存上限与已缓存统计保持不变。
+
+### 验证
+- `:app:testDebugUnitTest`：`AccountModelsTest` 8/8 通过。
+- API 36 模拟器：验证设置页「性能模式」开关持久化；普通模式转场中段封面清晰；性能模式从迷你条进入播放页只做淡入、封面→歌词无缩放/位移动画且不崩溃；缓存页显示 2 条测试缓存、右上角为「清除缓存」、确认后文件清空且按钮禁用。
+- API 19（Android 4.4.2）模拟器进行最终安装包冒烟检查。
+
+### 版本
+- 版本号升至 3.9.15，`versionCode` 为 210。
+
 ## 3.9.14
 
 ### 新增

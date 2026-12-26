@@ -9,6 +9,7 @@ import android.util.AttributeSet
 import android.view.View
 import android.view.animation.LinearInterpolator
 import com.google.android.material.color.MaterialColors
+import com.litemusic.Prefs
 
 /**
  * 迷你播放器播放键外圈：M3 确定型环形进度指示器。
@@ -63,7 +64,7 @@ class MiniProgressRing @JvmOverloads constructor(
         val target = value.coerceIn(0f, 1f)
         animator?.cancel()
         animator = null
-        if (!animated) {
+        if (!animated || Prefs.performanceMode) {
             progress = target
             invalidate()
             return

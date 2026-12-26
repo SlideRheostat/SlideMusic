@@ -1,4 +1,4 @@
-﻿package com.litemusic.ui
+package com.litemusic.ui
 
 import android.content.Context
 import android.content.Intent
@@ -20,6 +20,7 @@ import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.animation.PathInterpolatorCompat
 import com.google.android.material.button.MaterialButton
 import com.litemusic.ImageLoader
+import com.litemusic.Prefs
 import com.litemusic.R
 import java.lang.ref.WeakReference
 
@@ -186,6 +187,36 @@ object PlayerTransition {
         return Rect().also { bounds.round(it) }
     }
 
+    /**
+     * TextView 实际绘制文字的矩形。
+     *
+     * 横屏歌名/歌手的 TextView 被 HorizontalScrollView 的 fillViewport 拉成了整列宽，
+     * 但文字仍是居中绘制的；幽灵文字使用 START 对齐，若直接拿 View 的矩形当终点，
+     * 文字会贴在列的最左侧，落位后再跳到中间。这里把矩形横向收窄到排版后的文字范围
+     * （与可见区域取交集，长歌名仍保持原有的裁剪/省略效果），纵向不变。
+     */
+    fun textScreenRect(v: TextView): Rect {
+        val rect = screenRect(v)
+        val layout = v.layout ?: return rect
+        if (layout.lineCount <= 0) return rect
+        var lineLeft = Float.MAX_VALUE
+        var lineRight = -Float.MAX_VALUE
+        for (i in 0 until layout.lineCount) {
+            lineLeft = minOf(lineLeft, layout.getLineLeft(i))
+            lineRight = maxOf(lineRight, layout.getLineRight(i))
+        }
+        if (lineRight <= lineLeft) return rect
+        val origin = IntArray(2)
+        v.getLocationOnScreen(origin)
+        val textLeft = origin[0] + v.totalPaddingLeft + lineLeft - v.scrollX
+        val textRight = origin[0] + v.totalPaddingLeft + lineRight - v.scrollX
+        // 向外取整并留 1px 余量，避免幽灵文字因取整后宽度比实际排版少 1px 而被省略号截断。
+        rect.left = maxOf(rect.left, kotlin.math.floor(textLeft.toDouble()).toInt())
+        rect.right = minOf(rect.right, kotlin.math.ceil(textRight.toDouble()).toInt() + 1)
+        if (rect.right <= rect.left) return screenRect(v)
+        return rect
+    }
+
     /** MaterialButton 把图标作为 TextView 两侧的 compound drawable 绘制。 */
     fun iconRect(button: MaterialButton): Rect {
         val icon = button.icon ?: return screenRect(button)
@@ -211,6 +242,9 @@ object PlayerTransition {
      * 播放页独有元素由调用方在 [onLand] 之后自己淡入。
      *
      * @param ringToBar true = 环形进度展开成条形（进入播放页）；false = 条形卷回环形（退回迷你条）
+     * @param slideOffsets 横屏从屏幕右侧外滑入（进入）或滑出（退出）的视图及其横向位移距离。
+     *        位移与幽灵元素共用本函数里的同一条 [ValueAnimator] 时间轴逐帧写入，
+     *        终点严格落在最终布局位置（进入为 translationX = 0），不会在落位帧才被归零。
      */
     fun play(
         parent: ViewGroup,
@@ -219,9 +253,24 @@ object PlayerTransition {
         ringToBar: Boolean,
         onLand: () -> Unit,
         onEnd: () -> Unit,
+        slideOffsets: Map<View, Float> = emptyMap(),
     ) {
+        fun slideProgress(f: Float): Float = if (ringToBar) 1f - f else f
+        fun applySlide(f: Float) {
+            for ((view, distance) in slideOffsets) {
+                view.translationX = distance * slideProgress(f)
+            }
+        }
+        if (Prefs.performanceMode) {
+            // 性能模式不创建幽灵层、不做位移/缩放/进度形变，直接落位并结束。
+            applySlide(1f)
+            onLand()
+            onEnd()
+            return
+        }
         val initial = toProvider()
         if (parent.width <= 0 || parent.height <= 0 || initial == null) {
+            applySlide(1f)
             onLand()
             onEnd()
             return
@@ -275,8 +324,8 @@ object PlayerTransition {
         val coverGhost = CoverGhostView(ctx).apply {
             radiusPx = (if (ringToBar) 8f else 12f) * density
         }
+        // 只使用与播放页一致的 600px 清晰封面；拿不到时等待回调，绝不拿迷你条旧缩略图放大。
         val coverBitmap = ImageLoader.cached(from.coverUrl, 600)
-            ?: ImageLoader.cached(from.coverUrl, 120)
         coverGhost.setBitmap(coverBitmap)
         if (coverBitmap == null && !from.coverUrl.isNullOrEmpty()) {
             ImageLoader.bitmap(from.coverUrl, 600) { coverGhost.setBitmap(it) }
@@ -359,6 +408,9 @@ object PlayerTransition {
                 toProvider()?.let { target = it }
                 val t = target
                 val f = va.animatedValue as Float
+                // 歌词列/侧边栏的横向滑动与幽灵元素同一条时间轴、同一个进度，
+                // 终点即最终居中的布局位置，不会出现幽灵已落位而歌词仍偏在右侧再瞬移的情况。
+                applySlide(f)
                 for (g in ghosts) {
                     val s = local(g.start)
                     val e = local(g.end(t))
@@ -403,6 +455,7 @@ object PlayerTransition {
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
+                    applySlide(1f)
                     if (ringToBar) {
                         // 入场双方在同一窗口，移除转场层和显示真实元素在同一帧完成。
                         parent.removeView(overlay)

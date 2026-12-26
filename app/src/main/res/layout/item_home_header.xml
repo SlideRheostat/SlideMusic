@@ -206,20 +206,45 @@
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
-    <!-- 竖屏分类入口：点击弹出选择框（横屏由顶部分类条代替，此按钮隐藏） -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/category_button"
-        style="@style/Widget.Material3.Button.TonalButton"
-        android:layout_width="wrap_content"
+    <!-- 竖屏分类筛选 + 展示方式切换：右侧按钮在卡片网格/单列歌单间切换；横屏整行隐藏 -->
+    <LinearLayout
+        android:id="@+id/category_row"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
         android:layout_marginTop="12dp"
-        android:minHeight="40dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
         android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:text="@string/cat_all"
-        app:icon="@drawable/ic_expand"
-        app:iconGravity="textEnd"
-        app:iconPadding="4dp"
-        app:iconTint="?attr/colorOnSecondaryContainer" />
+        android:paddingEnd="16dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/category_button"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="@string/cat_all"
+            app:icon="@drawable/ic_expand"
+            app:iconGravity="textEnd"
+            app:iconPadding="4dp"
+            app:iconTint="?attr/colorOnSecondaryContainer" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageButton
+            android:id="@+id/btn_playlist_display"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/switch_playlist_to_list"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            app:srcCompat="@drawable/ic_view_list"
+            app:tint="?attr/colorOnSurfaceVariant" />
+    </LinearLayout>
 </LinearLayout>

@@ -109,7 +109,7 @@ class MainActivity : BaseActivity() {
                 // 指示器跟随手指在页签之间平移
                 moveIndicator(position, positionOffset)
                 // 点按切换：前半程放大、后半程恢复，缩放速率对称
-                if (tapAnimating && !fakeDragging) {
+                if (tapAnimating && !fakeDragging && !Prefs.performanceMode) {
                     val span = tapTo - tapFrom
                     if (span != 0f) {
                         val progress = ((position + positionOffset) - tapFrom) / span
@@ -128,6 +128,14 @@ class MainActivity : BaseActivity() {
 
             override fun onPageScrollStateChanged(state: Int) {
                 if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                    if (Prefs.performanceMode) {
+                        tapAnimating = false
+                        hideTapHint()
+                        indicator.animate().cancel()
+                        indicator.scaleX = 1f
+                        indicator.scaleY = 1f
+                        return
+                    }
                     if (tapAnimating) {
                         tapAnimating = false
                         hideTapHint()
@@ -192,19 +200,24 @@ class MainActivity : BaseActivity() {
      */
     private fun setupNavDrag() {
         nav.onDragStart = {
-            fakeDragging = pager.beginFakeDrag()
-            if (fakeDragging) {
-                dragProgress = pager.currentItem.toFloat()
-                tapAnimating = false
-                hideTapHint()
-                // 拖拽期间指示器轻微放大
-                indicator.animate().cancel()
-                indicator.animate()
-                    .scaleX(1f + NAV_SCALE).scaleY(1f + NAV_SCALE)
-                    .setDuration(120)
-                    .start()
+            if (Prefs.performanceMode) {
+                // 性能模式不允许拖动底栏连续翻页，避免整页跟手位移动画。
+                false
+            } else {
+                fakeDragging = pager.beginFakeDrag()
+                if (fakeDragging) {
+                    dragProgress = pager.currentItem.toFloat()
+                    tapAnimating = false
+                    hideTapHint()
+                    // 拖拽期间指示器轻微放大
+                    indicator.animate().cancel()
+                    indicator.animate()
+                        .scaleX(1f + NAV_SCALE).scaleY(1f + NAV_SCALE)
+                        .setDuration(120)
+                        .start()
+                }
+                fakeDragging
             }
-            fakeDragging
         }
         nav.onDrag = { delta ->
             if (fakeDragging) {
@@ -256,6 +269,19 @@ class MainActivity : BaseActivity() {
         val target = positionForTab(index)
         if (target == pager.currentItem) return
         indicator.animate().cancel()
+        if (Prefs.performanceMode) {
+            // 性能模式：页面直接切换，不用 ViewPager2 平移动画，也不做指示器放大/提示位移动画。
+            tapAnimating = false
+            indicator.scaleX = 1f
+            indicator.scaleY = 1f
+            hideTapHint()
+            pager.animate().cancel()
+            pager.alpha = 0.55f
+            pager.setCurrentItem(target, false)
+            moveIndicator(target, 0f)
+            pager.animate().alpha(1f).setDuration(150L).start()
+            return
+        }
         // 以当前实际滚动位置为起点，连续点按或页面尚未吸附完成时缩放曲线不会跳变
         tapFrom = dragProgress
         tapTo = target.toFloat()
@@ -403,6 +429,16 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (Prefs.performanceMode) {
+            // 从设置页关闭性能模式时复位可能残留的缩放/提示层。
+            indicator.animate().cancel()
+            indicator.scaleX = 1f
+            indicator.scaleY = 1f
+            pager.animate().cancel()
+            pager.alpha = 1f
+            tapAnimating = false
+            hideTapHint()
+        }
         // 底栏直接着色：不依赖整树遍历的时序，确保自定义主题色始终生效
         val accentContainer = ThemeAccent.container(this)
         ThemeAccent.tintBackground(indicator, accentContainer)

@@ -60,8 +60,6 @@ class SettingsActivity : BaseActivity() {
             startActivity(CachedSongsActivity.launch(this))
         }
 
-        findViewById<View>(R.id.row_clear_cache).setOnClickListener { confirmClearCache() }
-
         val flymeRow = findViewById<View>(R.id.row_flyme_lyrics)
         flymeRow.visibility = if (FlymeTicker.supported) View.VISIBLE else View.GONE
         // 横屏卡片流里设置项被包在卡片中：行隐藏时整张卡片一起隐藏，避免留下空卡片
@@ -88,6 +86,17 @@ class SettingsActivity : BaseActivity() {
             fullscreenSwitch.isChecked = Prefs.playerFullscreen
             // 横屏时立即生效（竖屏无状态栏变化，等旋转后由 BaseActivity 处理）
             applyFullscreenMode()
+        }
+
+        val performanceSwitch = findViewById<MaterialSwitch>(R.id.switch_performance)
+        performanceSwitch.isChecked = Prefs.performanceMode
+        performanceSwitch.setOnCheckedChangeListener { _, checked ->
+            Prefs.performanceMode = checked
+            // 当前设置页立即改用淡入淡出窗口过渡；主页面等其他 Activity 在 onResume 同步。
+            applyWindowMotionMode()
+        }
+        findViewById<View>(R.id.row_performance).setOnClickListener {
+            performanceSwitch.toggle()
         }
 
         findViewById<View>(R.id.row_about).setOnClickListener {
@@ -206,36 +215,6 @@ class SettingsActivity : BaseActivity() {
                 value.text = if (count == 0) "" else getString(
                     R.string.cached_songs_summary, count, formatSize(bytes)
                 )
-            }
-        }.start()
-    }
-
-    /** 清除歌曲缓存：删除全部缓存文件，正在播放的歌曲保留，避免打断播放 */
-    private fun confirmClearCache() {
-        Thread {
-            val (count, _) = AudioCache.summary()
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (count == 0) {
-                    Toast.makeText(this, R.string.clear_cache_empty, Toast.LENGTH_SHORT).show()
-                    return@runOnUiThread
-                }
-                val dialog = MaterialAlertDialogBuilder(this)
-                    .setTitle(R.string.clear_cache)
-                    .setMessage(R.string.clear_cache_confirm)
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        AudioCache.clearAll(PlayerService.instance?.currentSong?.id) {
-                            runOnUiThread {
-                                if (isFinishing || isDestroyed) return@runOnUiThread
-                                Toast.makeText(this, R.string.clear_cache_done, Toast.LENGTH_SHORT).show()
-                                refreshCachedSummary()
-                            }
-                        }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-                // 对话框是独立窗口，不会经过页面着色，需单独注入自定义主题色
-                ThemeAccent.applyDialog(dialog, this)
             }
         }.start()
     }

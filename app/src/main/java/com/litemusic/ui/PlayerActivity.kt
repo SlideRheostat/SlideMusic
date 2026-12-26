@@ -28,6 +28,7 @@ import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.animation.PathInterpolatorCompat
 import android.widget.EditText
 import android.widget.ImageButton
@@ -134,6 +135,10 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
     private var seekAnim: ValueAnimator? = null
     private var lyricShown = false
     private var lyricTransition: ValueAnimator? = null
+    /** 性能模式下封面↔歌词交叉淡化的令牌，取消/重建时让旧回调失效 */
+    private var lyricFadeToken = 0
+    /** 性能模式歌词切换：已改完目标布局，正等待控制区/歌词边距完成 layout，再开始淡入 */
+    private var lyricFadePending = false
     private var artistFullViewHeight = 0
     private var artistFullMarginTop = 0
     private var artistFullMarginBottom = 0
@@ -198,9 +203,31 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         val ids = intArrayOf(
             R.id.btn_back, R.id.btn_trans_toggle, R.id.btn_queue, R.id.btn_add_to_playlist,
             R.id.time_current, R.id.time_total, R.id.btn_mode, R.id.btn_like,
-            R.id.lyric_scroll, R.id.lyric_empty,
+            R.id.lyric_scroll, R.id.lyric_empty, R.id.player_rail,
         )
         uniqueViews = ids.toList().mapNotNull { findViewById<View>(it) }
+    }
+
+    /** 横屏入场/退场参与左右滑动的视图：右侧竖向侧边栏与歌词列 */
+    private fun slideInViews(): List<View> {
+        if (!isLand) return emptyList()
+        val rail = findViewById<View>(R.id.player_rail) ?: return emptyList()
+        val list = ArrayList<View>(2)
+        list.add(rail)
+        if (lyricScroll.visibility == View.VISIBLE) list.add(lyricScroll)
+        return list
+    }
+
+    /** 把视图完全移出屏幕右侧所需的水平位移（按未位移时的左边界计算） */
+    private fun offRightDistance(v: View): Float {
+        val root = findViewById<View>(R.id.player_root) ?: return 0f
+        if (root.width <= 0) return 0f
+        val rootLoc = IntArray(2)
+        root.getLocationOnScreen(rootLoc)
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        val left = loc[0] - v.translationX
+        return (rootLoc[0] + root.width - left).toFloat().coerceAtLeast(0f)
     }
 
     /** 迷你播放器里也有的元素（封面/歌名/歌手/上一首/播放/下一首/进度） */
@@ -217,6 +244,10 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
      * 播放页独有元素在落位后再淡入。
      */
     private fun startEnterTransition(root: View, attempt: Int = 0) {
+        if (Prefs.performanceMode) {
+            abortEnterTransition()
+            return
+        }
         root.post {
             val spec = transitionEnter ?: return@post
             if (isFinishing || isDestroyed) return@post
@@ -233,10 +264,6 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
             }
             // 此刻才隐藏来源迷你播放条：在此之前下方页面保持原样，不会出现空白等待
             TransitionHandoff.hideSource()
-            // 大封面还没解出来时先用迷你条的小图占位：否则幽灵落位后真实封面会短暂空白
-            if (ImageLoader.cached(spec.coverUrl, 600) == null) {
-                ImageLoader.cached(spec.coverUrl, 120)?.let { cover.setImageBitmap(it) }
-            }
             // 共享元素由幽灵接管，真实控件先隐藏
             for (v in sharedViews()) v.alpha = 0f
             // 与幽灵首帧同一帧把整页显示出来（此时独有元素仍是 0，不会闪出内容）
@@ -247,10 +274,17 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
                 ?.setDuration(PlayerTransition.DURATION)
                 ?.setInterpolator(emphasizedDecelerate)
                 ?.start()
+            // 横屏：侧边栏与歌词列从屏幕右侧外滑入，与淡入共用同一条时间轴
+            val slideViews = slideInViews()
+            val slideOffsets = LinkedHashMap<View, Float>()
+            for (v in slideViews) {
+                val distance = offRightDistance(v)
+                slideOffsets[v] = distance
+                v.translationX = distance
+            }
             for (v in uniqueViews) {
-                v.animate()
-                    .alpha(1f)
-                    .setDuration(PlayerTransition.DURATION)
+                val a = v.animate().alpha(1f)
+                a.setDuration(PlayerTransition.DURATION)
                     .setInterpolator(emphasizedDecelerate)
                     .start()
             }
@@ -264,6 +298,7 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
                     for (v in sharedViews()) v.alpha = 1f
                 },
                 onEnd = { transitionPlayed = true },
+                slideOffsets = slideOffsets,
             )
         }
     }
@@ -273,7 +308,11 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         transitionEntering = false
         findViewById<View>(R.id.player_root)?.alpha = 1f
         playerBg?.alpha = 1f
-        for (v in uniqueViews) v.alpha = 1f
+        for (v in uniqueViews) {
+            v.animate().cancel()
+            v.alpha = 1f
+            v.translationX = 0f
+        }
         for (v in sharedViews()) v.alpha = 1f
         TransitionHandoff.showSource()
     }
@@ -284,8 +323,8 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         val song = svc.currentSong ?: return null
         return PlayerTransitionSpec(
             cover = PlayerTransition.screenRect(cover),
-            title = PlayerTransition.screenRect(songName),
-            artist = PlayerTransition.screenRect(songArtist),
+            title = PlayerTransition.textScreenRect(songName),
+            artist = PlayerTransition.textScreenRect(songArtist),
             prev = PlayerTransition.iconRect(findViewById<ImageButton>(R.id.btn_prev)),
             play = PlayerTransition.iconRect(btnPlay),
             next = PlayerTransition.iconRect(findViewById<ImageButton>(R.id.btn_next)),
@@ -331,7 +370,8 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
     }
 
     private fun canPlayExitTransition(): Boolean =
-        transitionEnter != null && transitionPlayed && !transitionExiting && !isFinishing && !isDestroyed
+        transitionEnter != null && transitionPlayed && !transitionExiting && !isFinishing && !isDestroyed &&
+            !Prefs.performanceMode
 
     private fun startExitTransition() {
         val from = captureTransitionSpec()
@@ -347,11 +387,13 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         btnPlay.animate().cancel()
         // 共享元素由幽灵在同一帧接管（位置完全一致），真实控件立即隐藏，避免同屏两份
         for (v in sharedViews()) v.alpha = 0f
-        // 独有元素与背景跟随同一条时间轴淡出（入场动画的倒放）
+        // 独有元素与背景跟随同一条时间轴淡出（入场动画的倒放）；横屏侧边栏与歌词同步滑出屏幕右侧
+        val slideViews = slideInViews()
+        val slideOffsets = LinkedHashMap<View, Float>()
+        for (v in slideViews) slideOffsets[v] = offRightDistance(v)
         for (v in uniqueViews) {
-            v.animate()
-                .alpha(0f)
-                .setDuration(PlayerTransition.DURATION)
+            val a = v.animate().alpha(0f)
+            a.setDuration(PlayerTransition.DURATION)
                 .setInterpolator(emphasizedDecelerate)
                 .start()
         }
@@ -367,9 +409,9 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
             toProvider = { TransitionHandoff.captureSourceSpec() ?: to },
             ringToBar = false,
             onLand = { TransitionHandoff.showSource() },
-        ) {
-            finishNow(disableTransition = true)
-        }
+            onEnd = { finishNow(disableTransition = true) },
+            slideOffsets = slideOffsets,
+        )
     }
 
     /** 无法做元素位移时的退场：页面与背景一起淡出后再关闭 */
@@ -424,6 +466,7 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         coverIncoming = findViewById(R.id.cover_incoming)
         controlTopSpace = findViewById(R.id.control_top_space)
         controlSpacerFull = if (controlTopSpace != null) dp(18) else 0
+        pinTimeLabelWidth()
         if (isLand) {
             // 横屏封面旋转可能越出原封面区域，关闭整条父链裁剪，允许完整绘制
             var p: android.view.ViewParent? = coverContainer.parent
@@ -453,7 +496,9 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         // ---- 迷你播放器 → 播放页「一镜到底」入场动画 ----
         setupTransitionLayers()
         // 旋转屏幕重建时不再重放（快照是旧方向的位置）
-        transitionEnter = if (savedInstanceState == null) PlayerTransition.read(intent) else null
+        transitionEnter = if (savedInstanceState == null && !Prefs.performanceMode) {
+            PlayerTransition.read(intent)
+        } else null
         if (transitionEnter != null) {
             transitionEntering = true
             val root = findViewById<View>(R.id.player_root)
@@ -509,7 +554,7 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
                     }
                     // 跟手：横滑时封面按手指位移实时平移，用户滑多少走多少
                     if (!swapping && moved && !longFired && !isLand &&
-                        kotlin.math.abs(dx) > kotlin.math.abs(dy)
+                        !Prefs.performanceMode && kotlin.math.abs(dx) > kotlin.math.abs(dy)
                     ) {
                         val limit = if (cover.width > 0) cover.width.toFloat() else Float.MAX_VALUE
                         cover.translationX = dx.coerceIn(-limit, limit)
@@ -832,6 +877,10 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
             cover.setImageBitmap(bmp)
             return
         }
+        if (Prefs.performanceMode) {
+            startCoverFadeSwap(bmp, token)
+            return
+        }
         coverContainer.visibility = View.VISIBLE
         cover.visibility = View.VISIBLE
         // 竖屏跟手切歌：封面可能已被拖到某个偏移，动画从这里继续滑出，避免瞬间跳回 0
@@ -906,6 +955,34 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
                     coverIncoming.translationX = direction * w * (1f - p)
                 }
             }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (token != coverSwapToken) return
+                    coverSwapAnimator = null
+                    cover.setImageBitmap(bmp)
+                    coverIncoming.visibility = View.GONE
+                    coverIncoming.setImageDrawable(null)
+                    resetCoverTransform()
+                }
+            })
+        }
+        coverSwapAnimator = anim
+        anim.start()
+    }
+
+    /** 性能模式切歌：旧封面保持不动，新封面原地简单淡入，不做滑动/旋转/缩放。 */
+    private fun startCoverFadeSwap(bmp: Bitmap, token: Int) {
+        coverContainer.visibility = View.VISIBLE
+        cover.visibility = View.VISIBLE
+        cover.alpha = sharedContentAlpha
+        coverIncoming.setImageBitmap(bmp)
+        coverIncoming.visibility = View.VISIBLE
+        coverIncoming.alpha = 0f
+        coverIncoming.bringToFront()
+        val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            interpolator = emphasizedDecelerate()
+            addUpdateListener { coverIncoming.alpha = (it.animatedValue as Float) * sharedContentAlpha }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (token != coverSwapToken) return
@@ -1064,8 +1141,9 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
             row.orientation = LinearLayout.VERTICAL
             row.gravity = Gravity.CENTER_HORIZONTAL
             row.setPadding(padH, padV, padH, padV)
-            row.scaleX = LYRIC_SCALE_INACTIVE
-            row.scaleY = LYRIC_SCALE_INACTIVE
+            val lyricScale = if (Prefs.performanceMode) 1f else LYRIC_SCALE_INACTIVE
+            row.scaleX = lyricScale
+            row.scaleY = lyricScale
             val main = TextView(this)
             main.gravity = Gravity.CENTER
             main.maxLines = 2
@@ -1110,16 +1188,29 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
     private fun toggleLyric() {
         if (isLand) return
         // 动画期间忽略重复点击，避免中途反转造成跳变
-        if (lyricTransition?.isRunning == true) return
+        if (lyricTransition?.isRunning == true || lyricFadePending) return
         lyricShown = !lyricShown
-        if (lyricShown) animateShowLyrics() else animateHideLyrics()
+        if (Prefs.performanceMode) {
+            fadeLyricMode()
+        } else if (lyricShown) {
+            animateShowLyrics()
+        } else {
+            animateHideLyrics()
+        }
     }
 
     private fun hasAuxLyric(): Boolean = lyrics.any { it.trans != null || it.roma != null }
 
     /** 竖屏：封面/歌词二选一；横屏：封面、歌词、进度同屏。无翻译/注音的歌曲隐藏"译" */
     private fun syncLyricVisibility() {
+        // 若恰好在性能模式歌词淡入的等待间隙触发了同步（歌词回调/翻译切换），不能把内容留在 alpha=0。
+        if (lyricFadePending) {
+            lyricFadePending = false
+            lyricFadeToken++
+            (coverContainer.parent as? View)?.alpha = 1f
+        }
         val hasAux = hasAuxLyric()
+        lyricFadeToken++
         lyricTransition?.cancel()
         lyricTransition = null
         if (isLand) {
@@ -1172,6 +1263,72 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
             playerBottom.post { captureArtistMetrics() }
         }
         updateLyricEmpty()
+    }
+
+    /**
+     * 性能模式的封面↔歌词切换：不做控制区位移、作者行高度滚动与封面缩放，
+     * 内容区先简单淡出，即时落到目标布局，再淡入。
+     */
+    private fun fadeLyricMode() {
+        val content = coverContainer.parent as? View
+        lyricTransition?.cancel()
+        lyricTransition = null
+        lyricFadePending = false
+        cancelCoverSwap()
+        captureArtistMetrics()
+        if (content == null) {
+            lyricFadeToken++
+            syncLyricVisibility()
+            return
+        }
+        val outToken = ++lyricFadeToken
+        val outFrom = content.alpha.coerceIn(0f, 1f)
+        val fadeOut = ValueAnimator.ofFloat(outFrom, 0f).apply {
+            duration = 100L
+            interpolator = linearInterpolator()
+            addUpdateListener { content.alpha = it.animatedValue as Float }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (outToken != lyricFadeToken) return
+                    lyricTransition = null
+                    // syncLyricVisibility 会把目标态一次落定（封面显隐、作者行收放、控制区贴底）。
+                    syncLyricVisibility()
+                    val inToken = ++lyricFadeToken
+                    lyricFadePending = true
+                    content.alpha = 0f
+                    // 歌词页需要先给 ScrollView 让出底部控制区高度；此时刚改完 visibility，
+                    // playerBottom 仍是旧的测量高度。先立即留足安全边距（避免任何一帧叠在歌词上），
+                    // 等目标布局完成后改成精确高度，再等下一帧布局生效后才开始淡入。
+                    setLyricBottomMargin(if (lyricShown) playerBottom.height else 0)
+                    playerBottom.doOnNextLayout {
+                        if (inToken != lyricFadeToken || !lyricFadePending) return@doOnNextLayout
+                        setLyricBottomMargin(if (lyricShown) playerBottom.height else 0)
+                        lyricScroll.postOnAnimation {
+                            if (inToken != lyricFadeToken || !lyricFadePending) return@postOnAnimation
+                            lyricFadePending = false
+                            val fadeIn = ValueAnimator.ofFloat(0f, 1f).apply {
+                                duration = 150L
+                                interpolator = emphasizedDecelerate()
+                                addUpdateListener { content.alpha = it.animatedValue as Float }
+                                addListener(object : AnimatorListenerAdapter() {
+                                    override fun onAnimationEnd(animation: Animator) {
+                                        if (inToken != lyricFadeToken) return
+                                        lyricTransition = null
+                                        content.alpha = 1f
+                                        // 兜底同步一次最终边距（正常此时已经由 layout 阶段写好）。
+                                        applyLyricMargins()
+                                    }
+                                })
+                            }
+                            lyricTransition = fadeIn
+                            fadeIn.start()
+                        }
+                    }
+                }
+            })
+        }
+        lyricTransition = fadeOut
+        fadeOut.start()
     }
 
     private fun captureArtistMetrics() {
@@ -1461,6 +1618,25 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    /**
+     * 固定进度条起止位置：时间文案按同一字号测量「00:00」与三位分钟「000:00」中较宽的宽度定宽，
+     * 起点（当前时间右对齐）与终点（总时长左对齐）不再随数字位数变化而移动。
+     */
+    private fun pinTimeLabelWidth() {
+        val paint = android.text.TextPaint(timeCurrent.paint)
+        val width = maxOf(paint.measureText("00:00"), paint.measureText("000:00")).toInt() + dp(2)
+        for (v in arrayOf(timeCurrent, timeTotal)) {
+            val lp = v.layoutParams
+            if (lp.width != width) {
+                lp.width = width
+                v.layoutParams = lp
+            }
+            v.maxLines = 1
+        }
+        timeCurrent.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        timeTotal.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+    }
 
     private fun setControlTopSpaceHeight(height: Int) {
         val v = controlTopSpace ?: return
@@ -1855,6 +2031,18 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
     /** M3 按压反馈：控件自 0.82 缩放回弹到原尺寸 */
     private fun bounce(v: View) {
         v.animate().cancel()
+        if (Prefs.performanceMode) {
+            // 性能模式不做缩放回弹，改为一次轻量透明度脉冲。
+            val endAlpha = if (v === btnLike || v === btnMode) 1f else v.alpha
+            v.animate()
+                .alpha(endAlpha * 0.55f)
+                .setDuration(70L)
+                .withEndAction {
+                    v.animate().alpha(endAlpha).setDuration(130L).start()
+                }
+                .start()
+            return
+        }
         v.scaleX = 0.82f
         v.scaleY = 0.82f
         v.animate().scaleX(1f).scaleY(1f).setDuration(250)
@@ -1882,6 +2070,12 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         val from = seek.progress
         if (from == target) return
         seekAnim?.cancel()
+        if (Prefs.performanceMode) {
+            // 性能模式不做 500ms 连续进度补间，直接落到最新进度。
+            seekAnim = null
+            seek.setProgressCompat(target, false)
+            return
+        }
         seekAnim = ValueAnimator.ofInt(from, target).apply {
             duration = 500
             interpolator = linearInterpolator()
@@ -1936,15 +2130,22 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         val mainFrom = main.currentTextColor
         val transFrom = trans?.currentTextColor ?: 0
         val evaluator = ArgbEvaluator()
+        val perf = Prefs.performanceMode
+        if (perf) {
+            row.scaleX = 1f
+            row.scaleY = 1f
+        }
 
         val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = LYRIC_ANIM_MS
             interpolator = lyricInterpolator()
             addUpdateListener {
                 val f = it.animatedValue as Float
-                val scale = scaleFrom + (scaleTo - scaleFrom) * f
-                row.scaleX = scale
-                row.scaleY = scale
+                if (!perf) {
+                    val scale = scaleFrom + (scaleTo - scaleFrom) * f
+                    row.scaleX = scale
+                    row.scaleY = scale
+                }
                 main.alpha = mainAlphaFrom + (mainAlphaTo - mainAlphaFrom) * f
                 trans?.alpha = transAlphaFrom + (transAlphaTo - transAlphaFrom) * f
                 // 目标色每帧重新读取：封面取色可能在动画过程中才到达（如重启后第一句歌词），
@@ -1970,6 +2171,8 @@ class PlayerActivity : BaseActivity(), PlayerService.Listener {
         val from = lyricScroll.scrollY
         if (Math.abs(clamped - from) < 2) return
         lyricScrollAnim?.cancel()
+        lyricScrollAnim = null
+        // 歌词自动滚动是阅读定位所必需的动效：即使开启性能模式也保留正常滚动。
         lyricScrollAnim = ValueAnimator.ofInt(from, clamped).apply {
             // 距离越远时长略长，避免长段跳转显得突兀
             duration = LyricMotion.scrollDuration(clamped - from, row.height)

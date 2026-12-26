@@ -3,7 +3,7 @@
 > 本文基于对 `SlideMusic-Android` 全量源码（Kotlin 56 个文件、约 1.6 万行 + XML 资源）的静态阅读整理。
 > 目标：说明工程结构、分层、核心模块职责、调用与数据流、关键实现意图、编码约定。
 >
-> 版本基线：`versionName 3.9.14` / `versionCode 209`（`app/build.gradle.kts`）
+> 版本基线：`versionName 3.9.27` / `versionCode 222`（`app/build.gradle.kts`）
 > 阅读时间点：源码目录 `SlideMusic-Android/`（与同仓库的 1.x / 3.x / web 版本相互独立）
 
 ***
@@ -43,7 +43,7 @@
 | `minSdk`                            | 19                                                   | Android 4.4                                     |
 | `targetSdk`                         | 34                                                   | Android 14                                      |
 | `compileSdk`                        | 36                                                   | Android 16                                      |
-| `versionCode / versionName`         | 209 / 3.9.14                                         | Android 安装用版本号 / 对用户展示的版本号                                |
+| `versionCode / versionName`         | 222 / 3.9.27                                         | Android 安装用版本号 / 对用户展示的版本号                                |
 | Java                                | 1.8                                                  | 兼容旧工具链                                          |
 | Kotlin 插件                           | **未显式声明**                                            | 由 AGP 9.x 内置 Kotlin 支持提供                        |
 | `vectorDrawables.useSupportLibrary` | true                                                 | API 19/20 无原生 VectorDrawable，改由 AppCompat 运行时解析 |
@@ -308,7 +308,7 @@ SlideMusic-Android/
 | `deviceId` / `musicA` / `musicU` / `csrf` / `extraCookies`                                 | 设备标识、匿名会话、登录会话、站点 Cookie 全量               |
 | `ntesNuid` / `ntesNnid` / `nmtid` / `wnmcid`                                               | web 会话必备的稳定访客标识                           |
 | `userId` / `nickname` / `avatar` / `vipType`                                               | 用户资料（可自愈）                                 |
-| `level` / `cacheMB` / `lyricSize` / `auxMode` / `playMode` / `themeMode` / `themeColorHex` / `flymeStatusBarLyrics` | 设置项                                       |
+| `level` / `cacheMB` / `lyricSize` / `auxMode` / `playMode` / `themeMode` / `themeColorHex` / `flymeStatusBarLyrics` / `performanceMode` / `homePlaylistListMode` | 设置项；`performanceMode` 为性能模式开关（默认关闭）；`homePlaylistListMode` 为首页竖屏推荐歌单是否采用单列列表（默认 false=卡片网格）                     |
 | `keepScreenOn` / `playerFullscreen`                                                        | 播放页窗口设置                                   |
 | `session`                                                                                  | **播放会话快照**（队列/下标/模式/cached/fm），用于服务被回收后恢复 |
 | `qrRiskBlockUntil`                                                                         | 扫码授权触发二次安全校验后的冷却截止时间（毫秒）                  |
@@ -485,7 +485,7 @@ Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取�
 | ------ | ---------------------------------------------------------- | ---------------------------------------------------------- |
 | 导航     | 底部 M3 Navigation Bar（无文字，64dp，指示 pill 64×32）               | 左侧 Navigation Rail（带文字，垂直居中）                               |
 | 页面滑动方向 | ViewPager2 水平                                              | ViewPager2 **垂直**                                          |
-| 首页     | 单 RecyclerView（头部 = 每日推荐 + 私人FM 堆叠 + 分类按钮弹窗 + 歌单网格 + 加载更多） | AppBarLayout 折叠头部 + 分类条吸顶 + ViewPager2（每分类独立 RecyclerView） |
+| 首页     | 单 RecyclerView（头部 = 每日推荐 + 私人FM 堆叠 + 分类按钮弹窗 + 展示方式切换 + 歌单网格/竖列 + 加载更多） | AppBarLayout 折叠头部 + 分类条吸顶 + ViewPager2（每分类独立 RecyclerView） |
 | 我的     | 头部 + 单分类内容（弹窗切换：歌单/专辑/艺人/历史/排行）                            | 账号栏 + 我喜欢的音乐大卡片（含 8 首网格）+ 五分类 pager                        |
 | 播放页    | 封面↔歌词二选一（淡入淡出 + 控制区下滑收缩）                                   | 封面 + 歌词 + 控制三栏同屏（封面卡片堆叠切换）                                 |
 | 歌曲行    | 歌名+歌手+专辑合并                                                 | 独立专辑列（双击专辑列→专辑，双击其余→歌手）                                    |
@@ -504,11 +504,12 @@ Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取�
 ### 7.3 `HomeFragment`
 
 - 分类模型 `Category(label, kind, tag)`：`ALL / RECOMMEND / TOPLISTS / TAG`，共 10 项（全部、推荐、官方、排行榜、欧美、流行、摇滚、电子、说唱、ACG）。
-- 竖屏：`GridLayoutManager(spanCount = widthDp/180 ≥ 2)`，头部与"加载更多"独占整行；分页用 `Api.playlistByCat(cat, 24, offset)`。
+- 竖屏：默认 `GridLayoutManager(spanCount = widthDp/180 ≥ 2)`，头部与"加载更多"独占整行；分类按钮同一行最右侧的 `btn_playlist_display` 可切换为 `LinearLayoutManager` 单列模式，单列条目复用「我的音乐库」的 `item_song`（48dp 封面、歌名、`N 首 · N 次播放`），按钮图标/描述同步变化，选择存入 `Prefs.homePlaylistListMode`。`category_row` 左右 padding 均为 16dp，与上方 `cards_row`（私人FM卡片）一致，切换按钮右边界因此和私人FM卡片右边界对齐。分页用 `Api.playlistByCat(cat, 24, offset)`，两种布局共用同一 `HomeAdapter` 数据与加载更多逻辑。
 - 横屏：`AppBarLayout` + `CatPagerAdapter`（每分类一个独立 RecyclerView + `CatPageAdapter`，各自 `items/offset/more/loading/loaded`）。
 - **点按切页要先折叠头部**（`collapseThenScroll` → AppBar 完全收起 → `startPageScroll` 用手写缓动驱动内部 RecyclerView 位移，固定 300–640ms），与「我的」音乐库完全同款；动画期间 `transitionActive` 抑制途经页取数。
 - 上述交互自 3.8.29 起统一由 `TabStripController` 承载（首页与「我的」共用），页面只通过 `onBeforeSelect / onPageSelected / onSettled / onSelectCurrent` 四个回调接入自己的取数与刷新策略。
-- 每日推荐卡片使用 `DailyCoverView`，在固定的圆角区域内缓动平移封面。每个方向 38 秒，移动最多半张图，并限制在实际超出的高度内。封面脱离窗口或窗口隐藏时停止动画。
+- 3.9.27 起切页位移的"闪回/卡顿"收敛为单一滚动驱动：全部分页容器平滑位移（点按切页、拖拽松手吸附、拖拽取消回位）都走令牌保护的 `startPageScroll` 手写动画（拖拽吸附经 `snapTo`，距离过近直接落位），不再调用 `setCurrentItem(x, true)` 触发 RecyclerView 原生平滑滚动——两套驱动同时滚动同一 RecyclerView 会互相争抢位移。收尾必须显式传目标下标（`finishTransition(settledTab)`）：`setCurrentItem(false)` 对 `currentItem` 的同步是异步的，回读会拿到半程旧值。`onPageScrollStateChanged(IDLE)` 在 `tapAnimating / pageScrollRunning` 期间忽略（`endFakeDrag` 尾部结算也会触发 IDLE）。`select()` 开始切页即 `pageScrollToken++` 作废上一轮冻结/吸附循环，冻结循环记录令牌并在变化时静默退出，新拖拽接管前先退出旧 fakeDrag。首页同时在 `onBeforeSelect` 预取目标页（`pageAdapters.getOrPut().ensureLoaded()`），消除停稳后的空白页闪现。
+- 每日推荐卡片使用 `DailyCoverView`，在固定的圆角区域内缓动平移封面。每个方向 38 秒，移动最多半张图，并限制在实际超出的高度内。动画内部以线性 **raw phase 0..1** 驱动 `ValueAnimator(0..1, repeat REVERSE)`，位移用 `scrollEase = cubic-bezier(0.25,0.1,0.25,1)` 映射，因此 `progress` 可直接作为 `setCurrentPlayTime(progress*38000)` 恢复而不改变位置；`onProgress` 每帧把 raw phase 同步给 `HomeFragment.dailyCoverScrollProgress`，重绑/切换 LayoutManager 时 `bindHeader` 通过 `setScrollProgress(...)` 回填。`start()` 首次回调 0 用 `priming` 屏蔽，避免把保存值清零；只有每日推荐封面 URL 改变才把进度归零。封面脱离窗口或窗口隐藏时停止动画但仍停在当前位置，再挂载后从该位置继续；性能模式下保持静止，`HomeFragment.onResume` 会按最新开关同步。
 - 私人FM 卡片：`FmColorCache` + `ValueAnimator(ArgbEvaluator)` 做背景渐变切换；`bindFmCover` 用 `fmCover.tag` 做"同封面只加载一次"。
 - FM 取数策略（`fetchFmSongs` / `ensureFmAhead` / `trimFmWindow` / `onFmQueueEnd`）：`v1/radio/get` 是无业务参数的有状态接口，**每次只能消费一批**，靠 `startplay` 上报让服务端滚动推荐池；客户端只做 5s 最小间隔节流，不做本地去重。
 - FM **滑动窗口**（3.8.27 起）：当前歌曲之前保留最近 20 首已听歌曲、之后至少 8 首待播；每首起播后若未来不足 8 首则补一批，随后把更早的已听歌曲从队首裁掉，并调用 `PlayerService.onQueueTrimmed()` 同步服务端下标与播放顺序。队列与会话快照因此保持固定长度。
@@ -516,7 +517,8 @@ Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取�
 ### 7.4 `MineFragment`
 
 - 竖屏：行模型 `Row(type, ...)`，`type` = 头部/分区标题/条目/提示/排行筛选/排行行/分割线/新建歌单/历史歌曲；由 `MineAdapter` 渲染。
-- 横屏：`LibraryPagerAdapter`（5 个独立 RecyclerView）+ `LibPageAdapter`（每页一个行列表）；`PlaylistGroupDivider` 在"自建/收藏"交界画竖分割线。
+- 竖屏头部顶部间距：`fragment_mine.xml` 不再额外 `paddingTop`，`item_mine_header.xml` 顶部 padding 12dp；登录后 `card_user` 隐藏时「我喜欢的音乐」卡片不再加 top margin，因此其顶部与首页「每日推荐」卡片同为内容区顶部 +12dp（模拟器实测均 y=164px / 内容区顶 132px）。
+- 横屏：`LibraryPagerAdapter`（5 个独立 RecyclerView）+ `LibPageAdapter`（每页一个行列表）；`PlaylistGroupDivider` 在"自建/收藏"交界画竖分割线。歌单页的 `TYPE_NEW_PLAYLIST` 与普通卡片一样占 1 个 span，并放在所有自建/收藏歌单之后；由于 `layout-land/item_new_playlist.xml` 覆盖竖屏资源，横屏显示为 `MaterialCardView`（与普通歌单卡片相同的 `?attr/colorSurfaceContainerLow` 背景、12dp 圆角、1dp 阴影和 margin）+ `bg_new_playlist_dashed.xml` 虚线圆角占位框（1:1，与普通封面等大）+ 居中 `ic_add`，下方复用普通卡片标题的 padding/字号显示「新建歌单」。根节点 `btn_new_playlist` 复用 `NewPlaylistVH` 点击逻辑；`bindNewPlaylist` 用 `ThemeAccent.primary(context)` 同时给加号 `ImageView` 和占位框背景 tint（虚线使用主题色，透明底色不受影响），卡片背景在占位框内部和标题下方都可见。竖屏仍使用 `layout/item_new_playlist.xml` 的底部居中描边按钮。
 - 分类条（`library_tabs`）：五个 TextView 等宽，`TabStrip.activation()` 计算点亮程度做颜色渐变；`fakeDrag` 跟手；点击先折叠大卡片再滚动。
 - 关注艺人列表通过 `Api.followedArtists` 调用 Android eapi 的 `user/sub/artist/get`，以当前用户 ID 作为 `id` 参数，保留 `limit` 和 `offset` 分页参数。从 `data.artists` 读取列表，合法空列表显示未关注艺人，结构异常显示加载失败。
 - 数据来源：`Api.userPlaylist`（拆出 `specialType==5` 的"我喜欢的音乐"）、`Api.albumSublist`、`Api.followedArtists`、`Api.playRecord(0/1)`、`HistoryStore.songs()`、`Api.playlistDetail(likedId)`。
@@ -542,23 +544,26 @@ Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取�
 5. **进度条**：透明触摸层 `seek_touch` 实时预览（拖动时 `userSeeking=true` 阻止回调覆盖），松手 `seekTo()`；平时用 500ms `ValueAnimator` 线性补间，避免"一节一节"。
 6. **翻译/注音**：`Prefs.auxMode`（0/1/2）；非日语歌点"译"直接开关中文翻译，日语歌弹三选一（不显示/中文/平假名）。
 7. **其他**：长按封面下载封面（API 29+ 走 MediaStore，低版本走 `WRITE_EXTERNAL_STORAGE`）；加号加入自建歌单（可先新建）；播放列表弹层（`queueWindow(1, 8)`）；模式切换；红心。
+8. **横屏布局**：`layout-land/activity_player.xml` 为三列——左列（封面、歌名歌手、进度、控制）、中列歌词、右列 56dp 竖向侧边栏 `player_rail`（无背景底色，放返回、翻译、播放列表、添加到歌单，不再占用顶部横向一行）；歌名与歌手按封面中轴线居中。进度条两侧时间文案由 `pinTimeLabelWidth()` 按「000:00」测量定宽并分别右/左对齐，进度条起点不再随数字位数移动。从迷你播放器进入时侧边栏与歌词列各自从屏幕右侧外滑入（`slideInViews` / `offRightDistance`），退场反向滑出；滑动的 `slideOffsets` 交给 `PlayerTransition.play`，与幽灵位移动画共用同一个 `ValueAnimator` 和同一进度逐帧写 `translationX`，终点严格等于最终布局位置（进入为 0），不会出现歌词停在偏右位置、落位瞬间才瞬移回居中的情况。
 
 **迷你播放器展开与收回**
 
-1. `MiniPlayerController` 记录封面、歌名、歌手、播放按钮和进度环的屏幕坐标，经 Intent 传给 `PlayerActivity`。播放页完成首轮布局后，`PlayerTransition` 用覆盖层绘制共享元素，并按播放页布局更新落点。
-2. 入场期间真实共享元素保留布局空间，绘制由覆盖层接管。首次播放新歌时，歌词请求常在动画途中返回，`syncLyricVisibility()` 会重新同步封面和标题的可见状态。歌词及封面重置现在遵守转场透明度，入场期间也暂停独立的切歌封面动画，避免真实封面和文字提前出现在覆盖层后方。
+1. `MiniPlayerController` 把迷你条封面也加载为与播放页相同的 `600px` 缓存（`ImageLoader` 内存/磁盘键一致），再记录封面、歌名、歌手、播放按钮和进度环的屏幕坐标，经 Intent 传给 `PlayerActivity`。播放页完成首轮布局后，`PlayerTransition` 用覆盖层绘制共享元素，并按播放页布局更新落点。幽灵封面只取 `ImageLoader.cached(url, 600)`，不再回退 `120px` 缩略图；未命中时等 600px 回调，避免放大糊图。
+2. 入场期间真实共享元素保留布局空间，绘制由覆盖层接管。首次播放新歌时，歌词请求常在动画途中返回，`syncLyricVisibility()` 会重新同步封面和标题的可见状态。歌词及封面重置现在遵守转场透明度，入场期间也暂停独立的切歌封面动画，避免真实封面和文字提前出现在覆盖层后方。歌名/歌手快照使用 `PlayerTransition.textScreenRect()`：横屏 `fillViewport` 会把 TextView 拉成整列宽但文字居中绘制，幽灵文字是 START 对齐，因此横向要取排版后的实际文字范围（与可见矩形取交集），否则幽灵文字贴在列左侧、落位后才跳到封面正下方居中。
 3. 入场落位时，在同一窗口的同一帧内移除覆盖层并显示真实共享元素。收回时目标迷你播放器位于下方窗口，覆盖层会短暂保留，让目标窗口完成绘制。
 4. 三个播放按钮保留各自样式。转场快照记录两端图标实际绘制区域的屏幕坐标，动画用同一缓动曲线插值位置和尺寸，落位时与真实图标对齐。退场启动时取消播放键自身的淡入淡出。
-5. 验证场景包括新歌的歌词缓存未命中时立即展开、同一首歌的二次展开、展开后切歌、横竖屏展开，以及返回迷你播放器。
+5. 性能模式下跳过整段共享元素转场：迷你条点击直接用纯淡入淡出进入 `PlayerActivity`，`PlayerTransition.play` 也会直接落位，不创建幽灵、不插值矩形、不做圆环→进度条形变。
+6. 验证场景包括新歌的歌词缓存未命中时立即展开、同一首歌的二次展开、展开后切歌、横竖屏展开，以及返回迷你播放器。
 
 ### 7.7 其他页面
 
 - `PlaylistActivity` 仅横屏普通歌单和专辑使用独立详情布局。列表滚动驱动 `AppBarLayout`，顶部返回键固定，封面、标题和操作组由同一组真实控件随滚动插值移动，资料与简介淡出。收起后的顺序为返回、封面、标题、收藏与播放全部。艺人页复用 `DetailHeaderMotion`，头像、名字、关注爱心和播放按钮随同一滚动进度移入顶栏。艺人关注爱心与歌单收藏共用 `colorOnSurfaceVariant`，通过空心和实心区分关注状态。曲目右侧显示红心，歌名使用常规字重。「我喜欢的音乐」使用通用布局及原有曲目行。
 
 - `PlaylistActivity`：一个页面承载 4 种类型（歌单 `0` / 每日推荐 `1` / 我喜欢的 `2` / 专辑 `3`）；自建且未收藏可长按移除歌曲；"我喜欢的音乐"长按移除即取消收藏，行尾显示时长而非红心；专辑页用"收藏专辑列表"二次校正收藏态（`syncAlbumSubState`），避免要点两次。
+- `PlaylistActivity` 在 `onStart/onStop` 注册/移除 `PlayerService.Listener`，`onSongChanged` 调用 `refreshPlayingHighlight()`，把当前歌曲 id 传给 `SongAdapter.setPlayingSongId()`。适配器开启 `highlightCurrentSong` 后只对歌曲 id 等于当前播放 id 的行着色：歌名用 `ThemeAccent.primary(context)`；歌手文字、横屏独立专辑列及「我喜欢的音乐」行尾时长用 `ThemeAccent.secondaryText(context)`，它是主题色按当前 `colorOnSurfaceVariant / colorOnSurface` 相对亮度比生成的高亮次级色（线性光空间调亮/调暗，保留原主题色色相）。竖屏普通行直接 `setTextColor`；横屏带曲序的合并行用 `ForegroundColorSpan` 分别给歌名、歌手后缀着色，曲序保持原次要文字色。切歌只 `notifyItemChanged` 新旧歌曲所在行，不重建列表。
 - `ArtistActivity`：竖屏（顶栏 + 分类按钮：热门 12 首 / 所有专辑 / EP 和单曲）；横屏（热门歌曲、专辑和 EP 同页，头像缩至 36dp 并与名字、关注爱心和播放按钮连续移入顶栏）。歌曲含多位歌手时弹出选择弹窗，每行先显示默认人像，再按 `v1/artist/{id}` 异步拉取歌手头像替换，失败保持默认图标。
-- `CachedSongsActivity`：读 `.meta` 列离线歌曲；无 meta 的老缓存按 id 批量补查并回写；播放走 `playCached`（`preferCached=true`）。
-- `SettingsActivity`：账号卡右侧为「账号设置」按钮（已登录时显示，会员副标题按 `Prefs.vipType` 显示黑胶SVIP / 黑胶VIP / 音乐包 / 未开通），外观、主题色、音质、歌词字号、缓存上限、已缓存歌曲、清除缓存、防熄屏、播放页全屏、魅族状态栏歌词、关于。`onResume` 重新绑定账号卡，因此在账号设置页退出登录后返回会自动收起。横屏使用 `layout-land`：账号卡整行置顶，其余设置项包裹为 `MaterialCardView` 放进 `WrapLayout`，卡片按内容宽度排列并自动换行。
+- `CachedSongsActivity`：读 `.meta` 列离线歌曲；无 meta 的老缓存按 id 批量补查并回写；点击条目播放走 `playCached`（`preferCached=true`）。页头右侧原「播放全部」按钮已删除，替换为「清除缓存」：确认后调用 `AudioCache.clearAll`，保留正在播放的歌曲文件，完成后 `reload()` 刷新统计和列表；无缓存时按钮禁用。
+- `SettingsActivity`：账号卡右侧为「账号设置」按钮（已登录时显示，会员副标题按 `Prefs.vipType` 显示黑胶SVIP / 黑胶VIP / 音乐包 / 未开通），外观、主题色、音质、歌词字号、缓存上限、已缓存歌曲、防熄屏、播放页全屏、性能模式、魅族状态栏歌词、关于。`onResume` 重新绑定账号卡，因此在账号设置页退出登录后返回会自动收起。横屏使用 `layout-land`：账号卡整行置顶，其余设置项包裹为 `MaterialCardView` 放进 `WrapLayout`，卡片按内容宽度排列并自动换行。原「清除歌曲缓存」行已移除并缩短文案为「清除缓存」放到缓存页。
 - `AccountSettingsActivity`：账号资料卡 + 登录设备 / VIP充值 / 退出登录三行入口。退出登录先弹确认框，请求 `Api.logout`（无论网络是否成功都会清本地登录态），随后结束本页回到设置页。
 - `LoginDevicesActivity` + `LoginDeviceAdapter`：进入即加载 `safecenter/vip/device/list`，展示加载中 / 空列表 / 失败可重试 / 列表四种状态；行内「下线」经确认后调用 `safecenter/vip/device/remove`，提交设备记录 `id` 字符串，仅当 `data.ret == true` 才移除本地行，失败保留原项并提示原因。加载先走 Android 客户端 eapi（官方头部），失败再以常规 eapi 兜底。
 - `VipRechargeActivity`：顶部展示当前会员（可刷新到期时间），下方为黑胶VIP、黑胶SVIP两张档位卡与「前往官方购买」按钮，不内嵌支付也不调用下单接口。黑胶VIP打开 `https://music.163.com/prime/m/purchase?vipType=110`；黑胶SVIP因官方 H5 没有直达新档位的参数（旧 `mppro=1` 会落到「豪华音乐包」），先提示用户在官方页顶部档位条切换，再打开 `https://music.163.com/prime/m/purchase`。`onResume` 调 `Api.vipMembership` 刷新并同步 `Prefs.vipType`，网络失败保留本地缓存等级并提示可到官方页查看。底部明确说明官方收款、不代收、不自动续费。
@@ -580,6 +585,14 @@ Flyme 状态栏歌词默认关闭。设置页仅在魅族设备能反射获取�
 | `TabStrip`             | 分类条计算     | `activation()` 返回点亮程度（指示条前沿碰边界=0，中心重合=1），`blend()` 混色              |
 | `WrapLayout`           | 横屏设置卡片流   | 子 View 按内容宽度测量（`MATCH_PARENT` 独占整行），满行自动换行；间距 8dp              |
 | `AspectSurfaceView`    | 相机预览       | 按真实预览宽高比居中裁剪铺满父容器，避免二维码被拉伸                             |
+
+### 7.9 性能模式
+
+- `Prefs.performanceMode` 为持久化开关（设置页「性能模式」行，点击整行或开关均可切换），动态读取，无需重启。
+- **窗口/Activity 转场**：`BaseActivity` 根据开关调用 `window.setWindowAnimations`，并在 `startActivity` / `finish` 时以 `overridePendingTransition(R.anim.fade_in, R.anim.fade_out)` 兜底；普通模式保持 M3 Fade through，性能模式用仅含 `<alpha>` 的淡入淡出（160ms/130ms），去掉 0.96/0.94 缩放。
+- **播放器**：跳过 `PlayerTransition` 幽灵位移与进度 morph；`PlayerActivity` 的封面切换改为旧封面静止、新封面原地淡入；歌词模式切换改为内容区淡出→**目标布局与底部让位边距落稳**→淡入（`lyricFadePending` + `doOnNextLayout`/`postOnAnimation`，先按旧控制区高度保留安全边距，再按贴底后的精确高度更新并等下一帧，避免控制区叠到歌词上）；歌词行高亮仅做透明度/颜色渐变、不再缩放；进度条补间直接落位；**歌词自动滚动（`scrollToLine`）不受性能模式影响，仍使用原有的 310–640ms 平滑滚动**；点赞/模式按钮反馈由 0.82→1 缩放回弹改为透明度脉冲；封面跟手拖动位移仅在普通模式启用（横滑切歌仍可用，但以淡入呈现）。
+- **外壳/列表**：`MainActivity` 底栏点按直接切页并做 pager 150ms 淡入，不再平移页面或缩放指示器，禁用手势拖拽翻页；`TabStripController` 分类点按直接落位并淡入，不折叠 AppBar、不做逐帧滚动与指示条缩放，禁用手势拖拽；`DailyCoverView` 停止封面上下位移；`MiniProgressRing` 进度不补间；播放页进度补间（500ms）与迷你环补间（450ms）均直接落到目标值。`ThemeInjector` 在性能模式下把各 `RecyclerView.itemAnimator` 置空并打标记，`BaseActivity.onResume` 重扫已有视图，关闭开关时只为被全局开关禁用过的列表恢复 `DefaultItemAnimator`。
+- **保留的轻量动效**：透明度淡入淡出、文字/背景颜色渐变（歌词强调色、FM 取色）属于简单颜色/透明度变化，不涉及位移/缩放，保持可用。长按删除的进度填充是手势确认反馈，不参与切换动画。
 
 ***
 

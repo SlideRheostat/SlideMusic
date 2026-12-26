@@ -6,4 +6,6 @@
     <item name="tag_lyric_anim" type="id" />
     <!-- 业务自定义的进度条颜色（播放页进度条使用封面取色），优先于主题色 -->
     <item name="tag_custom_indicator" type="id" />
+    <!-- 性能模式：记录由全局开关临时关闭的 RecyclerView 条目动画，关闭后可恢复 -->
+    <item name="tag_perf_no_item_anim" type="id" />
 </resources>

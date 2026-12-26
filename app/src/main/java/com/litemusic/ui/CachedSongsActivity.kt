@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.litemusic.Api
 import com.litemusic.AudioCache
 import com.litemusic.R
@@ -33,7 +34,7 @@ class CachedSongsActivity : BaseActivity() {
     private lateinit var emptyTip: TextView
     private lateinit var subtitle: TextView
     private lateinit var loading: LoadingBar
-    private lateinit var playAll: MaterialButton
+    private lateinit var clearCache: MaterialButton
     private lateinit var mini: MiniPlayerController
 
     private var songs: List<Song> = emptyList()
@@ -41,6 +42,7 @@ class CachedSongsActivity : BaseActivity() {
     private var sizes: Map<Long, Long> = emptyMap()
     private var totalBytes = 0L
     private var firstResume = true
+    private var clearingCache = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,17 +52,11 @@ class CachedSongsActivity : BaseActivity() {
         emptyTip = findViewById(R.id.empty_tip)
         subtitle = findViewById(R.id.subtitle)
         loading = findViewById(R.id.progress)
-        playAll = findViewById(R.id.btn_play_all)
+        clearCache = findViewById(R.id.btn_clear_cache)
 
         recycler.layoutManager = LinearLayoutManager(this)
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
-        playAll.setOnClickListener {
-            if (songs.isEmpty()) {
-                Toast.makeText(this, R.string.cached_songs_empty, Toast.LENGTH_SHORT).show()
-            } else {
-                PlayerService.playCached(this, songs, 0)
-            }
-        }
+        clearCache.setOnClickListener { confirmClearCache() }
 
         mini = MiniPlayerController(this, findViewById(android.R.id.content))
         loading.show()
@@ -120,7 +116,7 @@ class CachedSongsActivity : BaseActivity() {
         val count = songs.size + unknownIds.size
         subtitle.text = getString(R.string.cached_songs_summary, count, formatSize(totalBytes))
         emptyTip.visibility = if (count == 0) View.VISIBLE else View.GONE
-        playAll.isEnabled = count > 0
+        clearCache.isEnabled = count > 0 && !clearingCache
         recycler.adapter = SongAdapter(
             songs = songs,
             showLike = false,
@@ -186,5 +182,37 @@ class CachedSongsActivity : BaseActivity() {
                 reload()
             }
         }.start()
+    }
+
+    /** 清除缓存：与设置页原逻辑一致，删除全部缓存但保留正在播放的歌曲文件。 */
+    private fun confirmClearCache() {
+        if (clearingCache) return
+        val count = songs.size + unknownIds.size
+        if (count == 0) {
+            Toast.makeText(this, R.string.clear_cache_empty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.clear_cache)
+            .setMessage(R.string.clear_cache_confirm)
+            .setPositiveButton(android.R.string.ok) { _, _ -> clearAudioCache() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+        ThemeAccent.applyDialog(dialog, this)
+    }
+
+    private fun clearAudioCache() {
+        if (clearingCache) return
+        clearingCache = true
+        clearCache.isEnabled = false
+        AudioCache.clearAll(PlayerService.instance?.currentSong?.id) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                clearingCache = false
+                Toast.makeText(this, R.string.clear_cache_done, Toast.LENGTH_SHORT).show()
+                // 当前播放歌曲的缓存被保留，重新扫描后列表可能仍有这一首，需要刷新统计与条目。
+                reload()
+            }
+        }
     }
 }

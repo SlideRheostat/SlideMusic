@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.color.MaterialColors
+import com.litemusic.Prefs
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -85,6 +86,8 @@ internal class TabStripController(
     private var pendingScrollIndex = -1
     /** 点击切页动画令牌：新的切页或手指拖拽都会使旧动画失效 */
     private var pageScrollToken = 0
+    /** 手写位移动画（点按切页/拖拽吸附）进行中：期间忽略可能提前到达的 IDLE 收尾 */
+    private var pageScrollRunning = false
     private var appBarOffset = 0
     private var appBarRange = 1
 
@@ -115,7 +118,7 @@ internal class TabStripController(
             moveIndicatorByPage(position, positionOffset)
             applyColorsProgress(position, positionOffset)
             // 点按切页：前半程放大、后半程复原，缩放速率对称
-            if (tapAnimating && !fakeDragging) {
+            if (tapAnimating && !fakeDragging && !Prefs.performanceMode) {
                 val span = tapTo - tapFrom
                 if (span != 0f) {
                     val progress = ((position + positionOffset) - tapFrom) / span
@@ -138,7 +141,12 @@ internal class TabStripController(
         }
 
         override fun onPageScrollStateChanged(state: Int) {
-            if (state == ViewPager2.SCROLL_STATE_IDLE) finishTransition()
+            // 手写位移动画进行中时，忽略可能提前/重复到达的 IDLE：
+            // 此时 pager.currentItem 还停在半程旧值，过早收尾会让标签配色与
+            // onSettled"闪回"到切换前的页（endFakeDrag 的尾部结算同样会触发 IDLE）。
+            if (state == ViewPager2.SCROLL_STATE_IDLE && !tapAnimating && !pageScrollRunning) {
+                finishTransition()
+            }
         }
     }
 
@@ -187,11 +195,13 @@ internal class TabStripController(
     fun setActiveColor(accent: Int) {
         activeColor = accent
         ThemeAccent.tintBackground(indicator, accent)
+        if (Prefs.performanceMode) {
+            indicator.animate().cancel()
+            indicator.scaleX = 1f
+            indicator.scaleY = 1f
+        }
         applyColors(currentTab)
     }
-
-    /** 按当前页重新落色（宿主刷新列表后调用） */
-    fun syncColors() = applyColors(currentTab)
 
     /** 把页签的点击/拖拽接到控制器上（首页分类是动态创建的） */
     fun attachTab(view: View, index: Int) {
@@ -216,14 +226,49 @@ internal class TabStripController(
             onSelectCurrent?.invoke()
             return
         }
+        if (Prefs.performanceMode) {
+            selectInstant(index)
+            return
+        }
         // 切换期间暂缓宿主的异步刷新，避免动画末尾重建列表掉帧
         transitionActive = true
         suppressTabColors = true
         tapFrom = dragProgress
         tapTo = index.toFloat()
         tapAnimating = true
+        // 立即作废上一次拖拽可能还在进行的冻结/吸附循环，避免其 snapTo 劫持本次切页
+        pageScrollToken++
         onBeforeSelect?.invoke(index)
         collapseThenScroll(index)
+    }
+
+    /**
+     * 性能模式点击分类：不折叠动画、不滚动 pager、不移动/放大指示条。
+     * 页面瞬时切换后给内容区一个 150ms 的透明度淡入。
+     */
+    private fun selectInstant(index: Int) {
+        pendingScrollIndex = -1
+        pageScrollToken++
+        pageScrollRunning = false
+        tapAnimating = false
+        suppressTabColors = false
+        transitionActive = false
+        indicator.animate().cancel()
+        indicator.scaleX = 1f
+        indicator.scaleY = 1f
+        onBeforeSelect?.invoke(index)
+        appBar?.setExpanded(false, false)
+        pager.animate().cancel()
+        pager.alpha = 0.55f
+        suppressTabColors = true
+        pager.setCurrentItem(index, false)
+        currentTab = pager.currentItem
+        suppressTabColors = false
+        applyColors(currentTab)
+        moveIndicatorToCenter(currentTab)
+        onPageSelected?.invoke(currentTab)
+        onSettled?.invoke(currentTab)
+        pager.animate().alpha(1f).setDuration(150L).start()
     }
 
     /** 取消进行中的切页状态，并把指示条对齐当前页（宿主处理"点击已选中页签"时使用） */
@@ -233,6 +278,7 @@ internal class TabStripController(
         transitionActive = false
         tapAnimating = false
         pageScrollToken++
+        pageScrollRunning = false
         indicator.animate().cancel()
         indicator.scaleX = 1f
         indicator.scaleY = 1f
@@ -268,6 +314,18 @@ internal class TabStripController(
      * 只驱动分页容器内部的 RecyclerView 位移，不进入 fakeDrag，也不影响其他界面动画。
      */
     private fun startPageScroll(index: Int) {
+        if (Prefs.performanceMode) {
+            // 模式切换时若恰好有待处理的切页，也直接落位，不启动逐帧滚动。
+            pager.setCurrentItem(index, false)
+            currentTab = index
+            suppressTabColors = false
+            transitionActive = false
+            tapAnimating = false
+            applyColors(index)
+            moveIndicatorToCenter(index)
+            finishTransition(index)
+            return
+        }
         if (!pager.isAttachedToWindow) {
             suppressTabColors = false
             return
@@ -278,11 +336,12 @@ internal class TabStripController(
             suppressTabColors = false
             applyColors(index)
             moveIndicatorToCenter(index)
-            finishTransition()
+            finishTransition(index)
             return
         }
         if (pager.isFakeDragging) pager.endFakeDrag()
         val token = ++pageScrollToken
+        pageScrollRunning = true
         val width = rv.width.coerceAtLeast(1)
         val fromOffset = rv.computeHorizontalScrollOffset()
         val toOffset = index * width
@@ -304,32 +363,43 @@ internal class TabStripController(
                 if (t < 1f) {
                     pager.postOnAnimation(this)
                 } else {
-                    // 位移已到位，同步 ViewPager2 当前页，并让目标标签与指示条同帧落定
+                    // 位移已到位，同步 ViewPager2 当前页，并让目标标签与指示条同帧落定。
+                    // 必须显式以 index 收尾：setCurrentItem(false) 对 currentItem 的同步是
+                    // 异步的（下次 layout 才生效），若让 finishTransition 回读
+                    // pager.currentItem 会拿到半程旧值，导致标签配色与宿主取数闪回旧页。
                     pager.setCurrentItem(index, false)
-                    currentTab = index
-                    suppressTabColors = false
-                    applyColors(index)
                     moveIndicatorToCenter(index)
-                    finishTransition()
+                    finishTransition(index)
                 }
             }
         }
         pager.postOnAnimation(runner)
     }
 
-    /** 切换收尾：复位指示条缩放、精确落色，并通知宿主加载当前页 */
-    private fun finishTransition() {
+    /**
+     * 切换收尾：复位指示条缩放、精确落色，并通知宿主加载当前页。
+     * [settledTab] 显式传入已落定的页下标；缺省回读 [pager.currentItem]，仅适用于
+     * 真实停稳后的收尾。手写位移动画必须显式传 index——setCurrentItem 对
+     * currentItem 的同步是异步的，回读可能拿到半程旧值造成"闪回"。
+     */
+    private fun finishTransition(settledTab: Int = pager.currentItem) {
         val wasTapAnimating = tapAnimating
         transitionActive = false
+        pageScrollRunning = false
         suppressTabColors = false
         if (wasTapAnimating) {
             tapAnimating = false
             indicator.animate().cancel()
-            indicator.animate().scaleX(1f).scaleY(1f).setDuration(SCALE_RESET_MS).start()
+            if (Prefs.performanceMode) {
+                indicator.scaleX = 1f
+                indicator.scaleY = 1f
+            } else {
+                indicator.animate().scaleX(1f).scaleY(1f).setDuration(SCALE_RESET_MS).start()
+            }
         }
-        currentTab = pager.currentItem
-        applyColors(currentTab)
-        onSettled?.invoke(currentTab)
+        currentTab = settledTab
+        applyColors(settledTab)
+        onSettled?.invoke(settledTab)
     }
 
     private fun applyColors(selected: Int) {
@@ -427,9 +497,17 @@ internal class TabStripController(
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.rawX - downX
                 val dy = e.rawY - downY
-                if (!dragging && abs(dx) > slop && abs(dx) > abs(dy)) {
+                if (!dragging && !Prefs.performanceMode && abs(dx) > slop && abs(dx) > abs(dy)) {
                     // 手指接管：让进行中的点击切页动画立即失效
                     pageScrollToken++
+                    // 上一次拖拽的冻结/吸附可能尚未收尾：先退出旧 fakeDrag，
+                    // 否则 beginFakeDrag 会因已处于拖拽状态而抛异常
+                    if (pager.isFakeDragging) {
+                        try {
+                            pager.endFakeDrag()
+                        } catch (_: Exception) {
+                        }
+                    }
                     if (pager.beginFakeDrag()) {
                         dragging = true
                         fakeDragging = true
@@ -494,17 +572,21 @@ internal class TabStripController(
     private fun endDrag(snap: Boolean) {
         if (!fakeDragging) return
         fakeDragging = false
+        // 松手后接管收尾权：endFakeDrag 的尾部结算会触发 IDLE，若不加守卫会用
+        // 拖拽半程的 currentItem 过早收尾，造成标签配色"闪回"
+        pageScrollRunning = true
         indicator.animate().cancel()
         indicator.animate().scaleX(1f).scaleY(1f).setDuration(DRAG_RESET_MS).start()
         if (!pager.isAttachedToWindow) return
         if (!snap) {
             pager.endFakeDrag()
-            pager.setCurrentItem(currentTab, true)
+            snapTo(currentTab)
             return
         }
         val nearest = dragProgress.roundToInt().coerceIn(0, tabCount - 1)
         // 先保持约 120ms 零位移，使 FakeDrag 记录的滑动速度归零，避免松手后甩到更远页
         val start = SystemClock.uptimeMillis()
+        val freezeToken = pageScrollToken
         val freeze = object : Runnable {
             override fun run() {
                 if (!pager.isAttachedToWindow) {
@@ -512,17 +594,42 @@ internal class TabStripController(
                     if (pager.isFakeDragging) pager.endFakeDrag()
                     return
                 }
+                // 已有新的切页/拖拽接管（令牌变化）：静默退出，把页面让给新交互。
+                // 不能在这里 endFakeDrag——新拖拽可能已重新 beginFakeDrag，
+                // 而新点按路径（select）自己已处理过 fakeDrag 状态。
+                if (freezeToken != pageScrollToken) return
                 if (SystemClock.uptimeMillis() - start < FREEZE_MS) {
                     pager.fakeDragBy(0f)
                     pager.postDelayed(this, 20)
                 } else {
-                    pager.endFakeDrag()
-                    pager.post {
-                        if (pager.currentItem != nearest) pager.setCurrentItem(nearest, true)
-                    }
+                    // 冻结期间若被 select() 等路径提前退出 fakeDrag，isFakeDragging 已为 false，
+                    // 再调 endFakeDrag 会抛 IllegalStateException
+                    if (pager.isFakeDragging) pager.endFakeDrag()
+                    // 吸附改走令牌保护的位移动画，不再用 setCurrentItem(nearest, true)：
+                    // 后者触发 RecyclerView 原生平滑滚动，与下一次点按切页的手写位移动画
+                    // 同时驱动同一 RecyclerView 会互相争抢位移，是位移过程"闪回/卡顿"的根源；
+                    // 统一收敛后，新的切页/拖拽会以令牌使旧动画失效，不再打架。
+                    snapTo(nearest)
                 }
             }
         }
         freeze.run()
+    }
+
+    /**
+     * 拖拽松手后的吸附：把内容页平滑带到第 [index] 页。
+     * 距离目标已很近时直接落位，避免无谓动画；否则复用点按切页的位移动画
+     * （带令牌保护，会被新的切页/拖拽立即失效）。
+     */
+    private fun snapTo(index: Int) {
+        val rv = pager.getChildAt(0) as? RecyclerView
+        val width = (rv?.width ?: pager.width).coerceAtLeast(1)
+        val current = rv?.computeHorizontalScrollOffset() ?: index * width
+        if (rv == null || abs(current - index * width) < 2) {
+            pager.setCurrentItem(index, false)
+            finishTransition(index)
+            return
+        }
+        startPageScroll(index)
     }
 }

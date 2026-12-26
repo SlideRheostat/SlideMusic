@@ -4,7 +4,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -134,10 +133,10 @@ class AccountModelsTest {
 
     @Test
     fun purchaseLinks_areDistinctOfficialTierPages() {
-        assertEquals("https://music.163.com/prime/m/purchase?vipType=110", VipPurchaseLinks.forLevel(1))
+        assertEquals("https://music.163.com/prime/m/purchase?vipType=110", VipPurchaseLinks.VIP)
         // 官方 H5 没有 SVIP 直达参数；旧 mppro=1 会打开「豪华音乐包」，SVIP 应回落到通用购买页让用户切档。
-        assertEquals("https://music.163.com/prime/m/purchase", VipPurchaseLinks.forLevel(2))
-        assertNotEquals(VipPurchaseLinks.VIP, VipPurchaseLinks.SVIP)
+        assertEquals("https://music.163.com/prime/m/purchase", VipPurchaseLinks.SVIP)
+        assertTrue(VipPurchaseLinks.VIP != VipPurchaseLinks.SVIP)
         assertTrue(VipPurchaseLinks.SVIP.startsWith("https://music.163.com/"))
     }
 

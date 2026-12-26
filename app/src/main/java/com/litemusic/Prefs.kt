@@ -148,6 +148,19 @@ object Prefs {
         get() = sp.getBoolean("playerFullscreen", false)
         set(v) { sp.edit().putBoolean("playerFullscreen", v).apply() }
 
+    /**
+     * 性能模式：关闭位移/缩放/连续滚动类动画，跨页与页面内过渡只保留简单淡入淡出。
+     * 每次读取实时生效，方便设置页返回后立即应用到已有页面。
+     */
+    var performanceMode: Boolean
+        get() = sp.getBoolean("performanceMode", false)
+        set(v) { sp.edit().putBoolean("performanceMode", v).apply() }
+
+    /** 首页竖屏推荐歌单展示方式：false=卡片网格（默认），true=与「我的音乐库」一致的单列列表。 */
+    var homePlaylistListMode: Boolean
+        get() = sp.getBoolean("homePlaylistListMode", false)
+        set(v) { sp.edit().putBoolean("homePlaylistListMode", v).apply() }
+
     /** 播放会话快照（队列/下标/模式），用于服务被系统回收后恢复播放 */
     var session: String
         get() = sp.getString("session", "") ?: ""

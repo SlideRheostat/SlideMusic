@@ -1,4 +1,4 @@
-﻿package com.litemusic.ui
+package com.litemusic.ui
 
 import android.app.Activity
 import android.content.Intent
@@ -15,6 +15,7 @@ import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.litemusic.ImageLoader
+import com.litemusic.Prefs
 import com.litemusic.R
 import com.litemusic.Song
 import com.litemusic.player.PlayerService
@@ -48,6 +49,11 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
         if (landscape) adaptForLandscape()
         setupArtistLabel()
         card.setOnClickListener {
+            // 性能模式不用共享元素幽灵位移，直接由窗口淡入淡出进入播放页。
+            if (Prefs.performanceMode) {
+                activity.startActivity(Intent(activity, PlayerActivity::class.java))
+                return@setOnClickListener
+            }
             val spec = captureTransitionSpec()
             if (spec == null) {
                 activity.startActivity(Intent(activity, PlayerActivity::class.java))
@@ -206,8 +212,8 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
         val ringBox = progressRing.parent as? View ?: progressRing
         return PlayerTransitionSpec(
             cover = PlayerTransition.screenRect(cover),
-            title = PlayerTransition.screenRect(title),
-            artist = PlayerTransition.screenRect(artist),
+            title = PlayerTransition.textScreenRect(title),
+            artist = PlayerTransition.textScreenRect(artist),
             prev = PlayerTransition.iconRect(prev),
             play = PlayerTransition.iconRect(play),
             next = PlayerTransition.iconRect(next),
@@ -250,23 +256,31 @@ class MiniPlayerController(activity: Activity, root: View) : PlayerService.Liste
         }
         if (card.visibility != View.VISIBLE) {
             card.visibility = View.VISIBLE
-            // M3 emphasized decelerate：向上浮入
             card.animate().cancel()
             card.alpha = 0f
-            card.translationY = 24f * card.resources.displayMetrics.density
-            card.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(250)
-                .setInterpolator(decelerate)
-                .start()
+            if (Prefs.performanceMode) {
+                // 性能模式：只淡入，不向上位移。
+                card.translationY = 0f
+                card.animate().alpha(1f).setDuration(150).start()
+            } else {
+                // M3 emphasized decelerate：向上浮入
+                card.translationY = 24f * card.resources.displayMetrics.density
+                card.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(250)
+                    .setInterpolator(decelerate)
+                    .start()
+            }
         }
         title.text = song.name
         artist.text = song.artists
         // 横屏：文本列宽度跟着歌名重算，保证完整显示；歌手名跑马灯从头滚动
         if (landscape) updateTextWidth()
         resetArtistLabel()
-        ImageLoader.load(cover, song.cover, 120)
+        // 迷你条与播放页共用 600px 内存缓存：
+        // 点击展开时幽灵首帧就能拿到清晰封面，不再先用 120px 缩略图再换成大图。
+        ImageLoader.load(cover, song.cover, 600)
         applyPlayIcon(s.playing)
         // 切歌/回到前台/拖动进度后同步真实进度（不补间，立即落在正确位置）
         progressRing.setProgress(

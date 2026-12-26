@@ -53,11 +53,11 @@
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_play_all"
+                android:id="@+id/btn_clear_cache"
                 style="@style/Widget.Material3.Button.TonalButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/play_all" />
+                android:text="@string/clear_cache" />
         </LinearLayout>
 
         <com.litemusic.ui.LoadingBar

@@ -14,7 +14,6 @@ data class VipMembership(
     val expireAt: Long = 0L,
 ) {
     val isVip: Boolean get() = level >= 1
-    val isSvip: Boolean get() = level >= 2
 
     companion object {
         fun fromProfileVipType(vipType: Int): VipMembership = when (vipType) {
@@ -177,8 +176,6 @@ object AccountParsers {
 object VipPurchaseLinks {
     const val VIP = "https://music.163.com/prime/m/purchase?vipType=110"
     const val SVIP = "https://music.163.com/prime/m/purchase"
-
-    fun forLevel(level: Int): String = if (level >= 2) SVIP else VIP
 }
 
 fun vipLabelRes(vipType: Int): Int = when (vipType) {

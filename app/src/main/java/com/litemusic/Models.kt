@@ -17,7 +17,6 @@ data class Song(
     val offline: Boolean,    // 已下架
 ) {
     val needVip: Boolean get() = fee == 1 || fee == 4
-    val playable: Boolean get() = !offline
 }
 
 data class Playlist(

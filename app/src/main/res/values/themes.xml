@@ -47,6 +47,14 @@
         <item name="android:activityCloseExitAnimation">@anim/m3_fade_through_out</item>
     </style>
 
+    <!-- 性能模式：仅透明度淡入淡出，不使用 M3 fade through 的 0.96/0.94 缩放 -->
+    <style name="Animation.LiteMusic.FadeOnly" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/fade_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/fade_out</item>
+    </style>
+
     <!-- API 19 无系统栏着色能力；21+ 着色见 values-v21/themes.xml -->
     <style name="Theme.LiteMusic" parent="Theme.LiteMusic.Base" />
 

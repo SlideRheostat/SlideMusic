@@ -4,6 +4,9 @@ import android.app.Activity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import androidx.recyclerview.widget.DefaultItemAnimator
+import androidx.recyclerview.widget.RecyclerView
+import com.litemusic.Prefs
 import com.litemusic.R
 import java.util.WeakHashMap
 
@@ -80,9 +83,31 @@ object ThemeInjector {
 
     /** 同一控件在同一主题色下只应用一次；主题切换会重建 Activity，新实例自然重新着色 */
     private fun apply(v: View) {
+        applyRecyclerMotion(v)
         val accent = ThemeAccent.color(v.context)
         if (v.getTag(R.id.tag_theme_accent) == accent) return
         ThemeAccent.applyView(v, v.context, accent)
         v.setTag(R.id.tag_theme_accent, accent)
+    }
+
+    /** 性能模式关闭列表默认的增删/变更位移动画；关闭开关后恢复系统默认条目动画。 */
+    fun applyMotionMode(root: View) {
+        if (root is RecyclerView) applyRecyclerMotion(root)
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) applyMotionMode(root.getChildAt(i))
+        }
+    }
+
+    private fun applyRecyclerMotion(v: View) {
+        if (v !is RecyclerView) return
+        if (Prefs.performanceMode) {
+            if (v.itemAnimator != null) {
+                v.itemAnimator = null
+                v.setTag(R.id.tag_perf_no_item_anim, true)
+            }
+        } else if (v.getTag(R.id.tag_perf_no_item_anim) == true) {
+            v.itemAnimator = DefaultItemAnimator()
+            v.setTag(R.id.tag_perf_no_item_anim, null)
+        }
     }
 }

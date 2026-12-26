@@ -41,6 +41,20 @@ class PlaylistActivity : BaseActivity() {
     private var type = 0
     /** 是否是我创建的歌单（可移除歌曲） */
     private var editable = false
+    /** 最近一次高亮的歌曲 id；与 PlayerService 当前歌曲保持同步 */
+    private var playingSongId: Long? = null
+
+    private val playbackListener = object : PlayerService.Listener {
+        override fun onSongChanged(song: Song?) {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) refreshPlayingHighlight(song?.id)
+            }
+        }
+
+        override fun onPlayStateChanged(playing: Boolean) = Unit
+
+        override fun onProgress(positionMs: Int, durationMs: Int) = Unit
+    }
 
     companion object {
         private const val EXTRA_TYPE = "type"   // 0 歌单 1 每日推荐 2 我喜欢的 3 专辑
@@ -221,12 +235,22 @@ class PlaylistActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
+        PlayerService.addListener(playbackListener)
+        refreshPlayingHighlight()
         mini.onStart()
     }
 
     override fun onStop() {
+        PlayerService.removeListener(playbackListener)
         mini.onStop()
         super.onStop()
+    }
+
+    /** 当前歌曲切换时，只通知适配器刷新新旧两行歌名颜色。 */
+    private fun refreshPlayingHighlight(songId: Long? = PlayerService.instance?.currentSong?.id) {
+        if (playingSongId == songId) return
+        playingSongId = songId
+        (recycler.adapter as? SongAdapter)?.setPlayingSongId(songId)
     }
 
     override fun onDestroy() {
@@ -288,11 +312,12 @@ class PlaylistActivity : BaseActivity() {
         bindDetailHeader()
         val wide = findViewById<View>(R.id.detail_cover) != null
         val likedPage = intent.getIntExtra(EXTRA_TYPE, 0) == 2
-        recycler.adapter = SongAdapter(
+        val adapter = SongAdapter(
             songs = songs,
             showLike = !likedPage,
             showDuration = likedPage,
             detailRow = if (!wide) 0 else if (type == 3) R.layout.item_album_track else R.layout.item_playlist_track,
+            highlightCurrentSong = true,
             onItemLongClick = when {
                 editable -> ({ song: Song ->
                     val pos = songs.indexOfFirst { it.id == song.id }
@@ -307,6 +332,8 @@ class PlaylistActivity : BaseActivity() {
         ) { index ->
             PlayerService.play(this, songs, index)
         }
+        adapter.setPlayingSongId(playingSongId)
+        recycler.adapter = adapter
     }
 
     /** 「我喜欢的音乐」：长按删除即取消收藏 */

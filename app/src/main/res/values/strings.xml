@@ -168,10 +168,11 @@
     <string name="cache_limit_unit">MB</string>
     <string name="lyric_size">歌词字号</string>
     <string name="cached_songs">已缓存的歌曲</string>
+    <string name="cached_songs_setting">已缓存歌曲</string>
     <string name="version_format">版本 %1$s</string>
     <string name="search_history_removed">已删除该搜索记录</string>
     <string name="cache_removed">已删除该歌曲缓存</string>
-    <string name="clear_cache">清除歌曲缓存</string>
+    <string name="clear_cache">清除缓存</string>
     <string name="clear_cache_confirm">将删除全部已缓存的歌曲，正在播放的歌曲会保留。是否继续？</string>
     <string name="clear_cache_done">已清除歌曲缓存</string>
     <string name="clear_cache_empty">暂无可清除的缓存</string>
@@ -211,15 +212,15 @@
     <string name="open_github_mine">本项目 GitHub 仓库</string>
     <string name="gesture_guide_title">手势教学</string>
     <string name="gesture_guide_body">单击歌曲：播放该歌曲\n双击歌曲的歌手区域：查看歌手主页；双击右侧专辑列（横屏）：查看专辑\n长按歌曲（我喜欢的音乐 / 自建歌单 / 缓存页）：删除或取消收藏，进度条走满生效\n长按自建歌单：删除歌单，进度条走满生效\n长按歌手页的热门歌曲：进入歌手主页\n长按搜索历史标签：删除该条历史\n竖屏播放页单击封面：切换歌词与封面\n长按播放页封面：下载封面\n竖屏播放页封面左右滑动：上一首 / 下一首（封面跟手移动）\n拖动底部导航指示器：切换页面</string>
-    <string name="delete_playlist">删除歌单</string>
-    <string name="delete_playlist_confirm">确定删除歌单「%1$s」？该操作不可恢复。</string>
-    <string name="delete">删除</string>
     <string name="deleted">已删除</string>
     <string name="delete_failed">删除失败</string>
     <string name="unknown_song">未知歌曲</string>
     <string name="unknown_song_artist">已缓存</string>
     <string name="keep_screen_on">播放页防熄屏</string>
     <string name="fullscreen_mode">全屏模式</string>
+    <string name="performance_mode">性能模式</string>
+    <string name="switch_playlist_to_list">切换为竖列展示</string>
+    <string name="switch_playlist_to_grid">切换为卡片展示</string>
 
     <string name="hot_songs">热门歌曲</string>
     <string name="all_albums">所有专辑</string>
